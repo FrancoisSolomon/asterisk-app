@@ -1,12 +1,17 @@
 import { useEffect, useRef } from "react";
-import { DarkTheme, DefaultTheme, ThemeProvider } from "expo-router";
+import {
+	DarkTheme,
+	DefaultTheme,
+	ThemeProvider,
+} from "expo-router";
 import { Stack, useRouter, useSegments } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { useColorScheme } from "react-native";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
+import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { AnimatedSplashOverlay } from "@/components/animated-icon";
 import { AuthProvider, useAuth } from "@/providers/auth-provider";
-import { SafeAreaProvider } from "react-native-safe-area-context";
 
 SplashScreen.preventAutoHideAsync();
 
@@ -54,17 +59,10 @@ function RootNavigator() {
 	return (
 		<ThemeProvider value={colorScheme === "dark" ? DarkTheme : DefaultTheme}>
 			<AnimatedSplashOverlay />
-			<Stack
-				screenOptions={{
-					headerShown: false,
-					// Native headers own the top safe area. Screens without a header
-					// apply it themselves with SafeAreaView.
-					headerTransparent: false,
-				}}
-			>
+			<Stack screenOptions={{ headerShown: false }}>
 				<Stack.Screen name="(tabs)" />
 				<Stack.Screen name="(auth)" />
-				<Stack.Screen name="study-spot/[id]" options={{ headerShown: false }} />
+				<Stack.Screen name="study_spot/[id]" />
 			</Stack>
 		</ThemeProvider>
 	);
@@ -72,10 +70,12 @@ function RootNavigator() {
 
 export default function RootLayout() {
 	return (
-		<SafeAreaProvider>
-			<AuthProvider>
-				<RootNavigator />
-			</AuthProvider>
-		</SafeAreaProvider>
+		<GestureHandlerRootView style={{ flex: 1 }}>
+			<SafeAreaProvider>
+				<AuthProvider>
+					<RootNavigator />
+				</AuthProvider>
+			</SafeAreaProvider>
+		</GestureHandlerRootView>
 	);
 }
