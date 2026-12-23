@@ -4,11 +4,15 @@
     "slug": "asterisk-app",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/logo/primair-logo-blauw.png",
+    "icon": "./assets/logo/icon-square.png",
     "scheme": "asteriskapp",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "icon": "./assets/expo.icon"
+      "icon": "./assets/expo.icon",
+      "bundleIdentifier": "com.aundevelopment.asteriskapp",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
     },
     "android": {
       "adaptiveIcon": {
@@ -17,11 +21,12 @@
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "package": "com.aundevelopment.asteriskapp"
     },
     "web": {
       "output": "server",
-      "favicon": "./assets/logo/primair-logo-blauw.png"
+      "favicon": "./assets/logo/icon-square.png"
     },
     "plugins": [
       "expo-router",
