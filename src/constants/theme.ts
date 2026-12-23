@@ -1,32 +1,27 @@
-/**
- * Below are the colors that are used in the app. The colors are defined in the light and dark mode.
- * There are many other ways to style your app. For example, [Nativewind](https://www.nativewind.dev/), [Tamagui](https://tamagui.dev/), [unistyles](https://unistyl.es/), etc.
- */
-
 import "@/global.css";
 
 import { Platform } from "react-native";
 
 export const Colors = {
 	light: {
-		text: "#252525", // --foreground: oklch(0.145 0 0)
-		background: "#ffffff", // --background: oklch(1 0 0)
-		backgroundElement: "#f5f5f5", // --muted / --secondary (~oklch 0.97)
-		backgroundSelected: "#e6e6e6", // --border (~oklch 0.922)
-		textSecondary: "#737373", // --muted-foreground (~oklch 0.556)
+		text: "#252525",
+		background: "#ffffff",
+		backgroundElement: "#f5f5f5",
+		backgroundSelected: "#e6e6e6",
+		textSecondary: "#737373",
 		card: "#ffffff",
 		cardForeground: "#252525",
 		popover: "#ffffff",
 		popoverForeground: "#252525",
-		primary: "#2563eb", // --primary (~oklch 0.488 0.243 264.376)
-		primaryForeground: "#eff6ff", // --primary-foreground (~oklch 0.97 0.014 254.604)
+		primary: "#2563eb",
+		primaryForeground: "#eff6ff",
 		secondary: "#f4f4f5",
 		secondaryForeground: "#27272a",
 		muted: "#f5f5f5",
 		mutedForeground: "#737373",
 		accent: "#f5f5f5",
 		accentForeground: "#262626",
-		destructive: "#dc2626", // --destructive (~oklch 0.577 0.245 27.325)
+		destructive: "#dc2626",
 		border: "#e6e6e6",
 		input: "#e6e6e6",
 		ring: "#a1a1a1",
@@ -45,40 +40,40 @@ export const Colors = {
 		sidebarRing: "#a1a1a1",
 	},
 	dark: {
-		text: "#fafafa", // --foreground: oklch(0.985 0 0)
-		background: "#252525", // --background: oklch(0.145 0 0)
-		backgroundElement: "#343434", // --card / --muted (~oklch 0.205–0.269)
-		backgroundSelected: "#454545", // --accent / --secondary
-		textSecondary: "#a1a1a1", // --muted-foreground (~oklch 0.708)
-		card: "#343434",
+		text: "#fafafa",
+		background: "#0a0a0a",
+		backgroundElement: "#171717",
+		backgroundSelected: "#262626",
+		textSecondary: "#a3a3a3",
+		card: "#111111",
 		cardForeground: "#fafafa",
-		popover: "#343434",
+		popover: "#141414",
 		popoverForeground: "#fafafa",
-		primary: "#193cb8", // --primary: #193cb8
-		primaryForeground: "#eff6ff",
-		secondary: "#3f3f46",
-		secondaryForeground: "#fafafa",
-		muted: "#404040",
-		mutedForeground: "#a1a1a1",
-		accent: "#404040",
-		accentForeground: "#fafafa",
-		destructive: "#ef4444", // --destructive (~oklch 0.704 0.191 22.216)
-		border: "rgba(255, 255, 255, 0.10)",
-		input: "rgba(255, 255, 255, 0.15)",
-		ring: "#737373",
+		primary: "#60a5fa",
+		primaryForeground: "#090d16",
+		secondary: "#1e293b",
+		secondaryForeground: "#e2e8f0",
+		muted: "#171717",
+		mutedForeground: "#a3a3a3",
+		accent: "#172554",
+		accentForeground: "#dbeafe",
+		destructive: "#ef4444",
+		border: "#262626",
+		input: "#262626",
+		ring: "#60a5fa",
 		chart1: "#93c5fd",
-		chart2: "#3b82f6",
-		chart3: "#2563eb",
-		chart4: "#1d4ed8",
-		chart5: "#1e40af",
-		sidebar: "#343434",
+		chart2: "#60a5fa",
+		chart3: "#3b82f6",
+		chart4: "#2563eb",
+		chart5: "#1d4ed8",
+		sidebar: "#0e0e10",
 		sidebarForeground: "#fafafa",
-		sidebarPrimary: "#3b82f6",
-		sidebarPrimaryForeground: "#eff6ff",
-		sidebarAccent: "#404040",
-		sidebarAccentForeground: "#fafafa",
-		sidebarBorder: "rgba(255, 255, 255, 0.10)",
-		sidebarRing: "#737373",
+		sidebarPrimary: "#60a5fa",
+		sidebarPrimaryForeground: "#090d16",
+		sidebarAccent: "#172554",
+		sidebarAccentForeground: "#dbeafe",
+		sidebarBorder: "#262626",
+		sidebarRing: "#60a5fa",
 	},
 } as const;
 
@@ -86,13 +81,9 @@ export type ThemeColor = keyof typeof Colors.light & keyof typeof Colors.dark;
 
 export const Fonts = Platform.select({
 	ios: {
-		/** iOS `UIFontDescriptorSystemDesignDefault` */
 		sans: "system-ui",
-		/** iOS `UIFontDescriptorSystemDesignSerif` */
 		serif: "ui-serif",
-		/** iOS `UIFontDescriptorSystemDesignRounded` */
 		rounded: "ui-rounded",
-		/** iOS `UIFontDescriptorSystemDesignMonospaced` */
 		mono: "ui-monospace",
 	},
 	default: {
@@ -110,7 +101,7 @@ export const Fonts = Platform.select({
 });
 
 export const Radius = {
-	base: 10, // --radius: 0.625rem
+	base: 10,
 } as const;
 
 export const Spacing = {

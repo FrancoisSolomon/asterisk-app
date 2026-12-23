@@ -23,12 +23,15 @@ import MapView, {
 } from "react-native-maps";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { SpotModal } from "@/components/spot-modal";
+import { SpotsCarouselModal } from "@/components/spots-carousel-modal";
 import { setSelectedSpot } from "@/lib/selected-spot-store";
 import { supabase } from "@/lib/supabase";
 import type { StudySpot } from "@/types/study-spot";
+import { useTheme } from "@/hooks/use-theme";
+import { useColorScheme } from "@/hooks/use-color-scheme";
 
-const STUDY_PIN_IMAGE = require("../../../assets/logo/primair-logo-blauw.png");
+const STUDY_PIN_LIGHT = require("../../../assets/logo/primair-logo-blauw.png");
+const STUDY_PIN_DARK = require("../../../assets/logo/primair-logo-wit.png");
 
 const RADIUS_KM = 5;
 const FIT_PADDING = { top: 90, right: 50, bottom: 120, left: 50 };
@@ -89,7 +92,14 @@ const SpotMarker = memo(function SpotMarker({
 	spot,
 	onSelect,
 }: SpotMarkerProps) {
+	const theme = useTheme();
+	const scheme = useColorScheme();
+	const isDark = scheme === "dark";
 	const [tracksViewChanges, setTracksViewChanges] = useState(true);
+
+	useEffect(() => {
+		setTracksViewChanges(true);
+	}, [isDark]);
 
 	return (
 		<Marker
@@ -101,9 +111,13 @@ const SpotMarker = memo(function SpotMarker({
 				onSelect(spot);
 			}}
 		>
-			<View style={styles.pinWrapper}>
+			<View
+				style={[
+					styles.pinWrapper,
+				]}
+			>
 				<Image
-					source={STUDY_PIN_IMAGE}
+					source={isDark ? STUDY_PIN_DARK : STUDY_PIN_LIGHT}
 					style={styles.pinImage}
 					resizeMode="contain"
 					onLoadEnd={() => setTracksViewChanges(false)}
@@ -118,17 +132,73 @@ export default function MapScreen() {
 	const mapRef = useRef<MapView | null>(null);
 	const openedSettingsRef = useRef(false);
 	const fitTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const flyTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const insets = useSafeAreaInsets();
 
 	const [initialRegion, setInitialRegion] = useState<Region | null>(null);
 	const [mapReady, setMapReady] = useState(false);
 	const [spots, setSpots] = useState<StudySpot[]>([]);
 	const [locationGranted, setLocationGranted] = useState<boolean | null>(null);
-	const [activeModalSpot, setActiveModalSpot] = useState<StudySpot | null>(
+	const [activeModalSpotId, setActiveModalSpotId] = useState<string | null>(
 		null,
 	);
 	const [bounceKey, setBounceKey] = useState(0);
 	const [locating, setLocating] = useState(false);
+
+	const flyToSpot = useCallback(async (coord: LatLng) => {
+		if (flyTimeoutRef.current) {
+			clearTimeout(flyTimeoutRef.current);
+		}
+
+		try {
+			const camera = await mapRef.current?.getCamera();
+			const currentCenter = camera?.center;
+
+			const dist = currentCenter ? distanceKm(currentCenter, coord) : 1;
+
+			if (dist > 0.35) {
+				mapRef.current?.animateCamera(
+					{
+						center: {
+							latitude: currentCenter
+								? (currentCenter.latitude + coord.latitude) / 2
+								: coord.latitude,
+							longitude: currentCenter
+								? (currentCenter.longitude + coord.longitude) / 2
+								: coord.longitude,
+						},
+						zoom: Math.max((camera?.zoom ?? 15) - 2.5, 10.5),
+					},
+					{ duration: 680 },
+				);
+
+				flyTimeoutRef.current = setTimeout(() => {
+					mapRef.current?.animateToRegion(
+						{
+							latitude: coord.latitude,
+							longitude: coord.longitude,
+							latitudeDelta: 0.015,
+							longitudeDelta: 0.015,
+						},
+						1150,
+					);
+				}, 560);
+				return;
+			}
+		} catch {
+			// Fallback naar directe vloeiende animatie als getCamera faalt
+		}
+
+		mapRef.current?.animateToRegion(
+			{
+				latitude: coord.latitude,
+				longitude: coord.longitude,
+				latitudeDelta: 0.015,
+				longitudeDelta: 0.015,
+			},
+			900,
+		);
+	}, []);
 
 	const scheduleFitCoords = useCallback(
 		(coords: LatLng[], animated: boolean) => {
@@ -147,7 +217,7 @@ export default function MapScreen() {
 							latitudeDelta: 0.03,
 							longitudeDelta: 0.03,
 						},
-						animated ? 600 : 0,
+						animated ? 900 : 0,
 					);
 					return;
 				}
@@ -168,7 +238,7 @@ export default function MapScreen() {
 			}
 
 			fitTimeoutRef.current = setTimeout(() => {
-				mapRef.current?.animateToRegion(targetRegion, animated ? 600 : 0);
+				mapRef.current?.animateToRegion(targetRegion, animated ? 900 : 0);
 			}, 200);
 		},
 		[],
@@ -179,6 +249,9 @@ export default function MapScreen() {
 			if (fitTimeoutRef.current) {
 				clearTimeout(fitTimeoutRef.current);
 			}
+			if (flyTimeoutRef.current) {
+				clearTimeout(flyTimeoutRef.current);
+			}
 		};
 	}, []);
 
@@ -186,7 +259,7 @@ export default function MapScreen() {
 		const { data, error } = await supabase
 			.from("study_spots")
 			.select(
-				"id, name, building, floor_or_area, city, description, has_power, has_wifi, has_coffee, is_quiet_zone, opening_hours, total_seats, latitude, longitude",
+				"id, name, building, floor_or_area, address, city, description, has_power, has_wifi, has_coffee, is_quiet_zone, opening_hours, total_seats, latitude, longitude",
 			)
 			.not("latitude", "is", null)
 			.not("longitude", "is", null);
@@ -372,22 +445,51 @@ export default function MapScreen() {
 		});
 	}, [locationGranted, promptOpenSettings, syncLocationAndSpots]);
 
-	const handleSelectSpot = useCallback((spot: StudySpot) => {
-		setSelectedSpot(spot);
-		setActiveModalSpot(spot);
-	}, []);
+	const handleSelectSpot = useCallback(
+		(spot: StudySpot) => {
+			setSelectedSpot(spot);
+			setActiveModalSpotId(spot.id);
+			void flyToSpot({ latitude: spot.latitude, longitude: spot.longitude });
+		},
+		[flyToSpot],
+	);
+
+	const handleCarouselSelectSpot = useCallback(
+		(spot: StudySpot) => {
+			setSelectedSpot(spot);
+			setActiveModalSpotId(spot.id);
+			void flyToSpot({ latitude: spot.latitude, longitude: spot.longitude });
+		},
+		[flyToSpot],
+	);
+
+	const navigatingRef = useRef(false);
 
 	const handleCloseModal = useCallback(() => {
-		setActiveModalSpot(null);
+		setActiveModalSpotId(null);
 	}, []);
 
 	const handleOpenDetails = useCallback(
 		(spot: StudySpot) => {
+			if (navigatingRef.current) return;
+			navigatingRef.current = true;
+
 			setSelectedSpot(spot);
-			setActiveModalSpot(null);
-			router.push({
-				pathname: "/study-spot/[id]",
-				params: { id: spot.id },
+			setActiveModalSpotId(null);
+
+			if (flyTimeoutRef.current) {
+				clearTimeout(flyTimeoutRef.current);
+				flyTimeoutRef.current = null;
+			}
+
+			requestAnimationFrame(() => {
+				setTimeout(() => {
+					router.push({
+						pathname: "/study-spot/[id]",
+						params: { id: spot.id },
+					});
+					navigatingRef.current = false;
+				}, 60);
 			});
 		},
 		[router],
@@ -461,9 +563,11 @@ export default function MapScreen() {
 				</Pressable>
 			</View>
 
-			<SpotModal
-				spot={activeModalSpot}
+			<SpotsCarouselModal
+				spots={spots}
+				activeSpotId={activeModalSpotId}
 				onClose={handleCloseModal}
+				onSelectSpot={handleCarouselSelectSpot}
 				onOpenDetails={handleOpenDetails}
 			/>
 		</View>
