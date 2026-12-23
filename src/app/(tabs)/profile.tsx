@@ -312,6 +312,7 @@ export default function ProfileScreen() {
 						</Text>
 					</View>
 					<ScrollView
+						showsVerticalScrollIndicator={false}
 						contentContainerStyle={[
 							styles.container,
 							{ paddingBottom: Math.max(insets.bottom, 24) + 16 },
@@ -370,15 +371,9 @@ export default function ProfileScreen() {
 						/>
 						<Row
 							theme={theme}
-							icon="mail-outline"
-							label="E-mailadres"
-							onPress={() => router.push("/profile/email")}
-						/>
-						<Row
-							theme={theme}
-							icon="lock-closed-outline"
-							label="Wachtwoord wijzigen"
-							onPress={() => router.push("/profile/password")}
+							icon="key-outline"
+							label="Inloggegevens"
+							onPress={() => router.push("/profile/security")}
 						/>
 
 						{sectionTitle("Voorkeuren")}

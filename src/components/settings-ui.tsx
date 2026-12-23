@@ -1,6 +1,7 @@
 import { ComponentProps, ReactNode } from "react";
 import {
 	Pressable,
+	RefreshControl,
 	ScrollView,
 	StyleSheet,
 	Text,
@@ -18,7 +19,15 @@ export function useTheme() {
 	return useColorScheme() === "dark" ? Colors.dark : Colors.light;
 }
 
-export function SettingsScreen({ children }: { children: ReactNode }) {
+export function SettingsScreen({
+	children,
+	refreshing = false,
+	onRefresh,
+}: {
+	children: ReactNode;
+	refreshing?: boolean;
+	onRefresh?: () => void | Promise<void>;
+}) {
 	const theme = useTheme();
 	return (
 		<SafeAreaView
@@ -26,8 +35,20 @@ export function SettingsScreen({ children }: { children: ReactNode }) {
 			edges={["left", "right", "bottom"]}
 		>
 			<ScrollView
+				showsVerticalScrollIndicator={false}
 				contentContainerStyle={styles.container}
 				keyboardShouldPersistTaps="handled"
+				refreshControl={
+					onRefresh ? (
+						<RefreshControl
+							refreshing={refreshing}
+							onRefresh={onRefresh}
+							tintColor={theme.primary}
+							colors={[theme.primary]}
+							progressBackgroundColor={theme.backgroundElement}
+						/>
+					) : undefined
+				}
 			>
 				{children}
 			</ScrollView>

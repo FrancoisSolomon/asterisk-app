@@ -28,6 +28,7 @@ export function AuthScreen({
 			behavior={Platform.OS === "ios" ? "padding" : "height"}
 		>
 			<ScrollView
+				showsVerticalScrollIndicator={false}
 				keyboardShouldPersistTaps="handled"
 				contentContainerStyle={{
 					flexGrow: 1,

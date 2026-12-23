@@ -34,12 +34,8 @@ export default function ProfileLayout() {
 			}}
 		>
 			<Stack.Screen name="edit" options={{ title: "Account" }} />
+			<Stack.Screen name="security" options={{ title: "Inloggegevens" }} />
 			<Stack.Screen name="location" options={{ title: "Voorkeur stad" }} />
-			<Stack.Screen name="email" options={{ title: "E-mailadres" }} />
-			<Stack.Screen
-				name="password"
-				options={{ title: "Wachtwoord wijzigen" }}
-			/>
 		</Stack>
 	);
 }

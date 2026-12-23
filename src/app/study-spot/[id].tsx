@@ -1,6 +1,16 @@
-import { ComponentProps, ReactNode, useEffect, useState } from "react";
+import {
+	ComponentProps,
+	ReactNode,
+	useCallback,
+	useEffect,
+	useState,
+} from "react";
 import {
 	ActivityIndicator,
+	Linking,
+	Platform,
+	Pressable,
+	RefreshControl,
 	ScrollView,
 	StyleSheet,
 	Text,
@@ -31,6 +41,28 @@ const DAY_LABELS: { key: DayKey; label: string }[] = [
 	{ key: "sat", label: "Za" },
 	{ key: "sun", label: "Zo" },
 ];
+
+const openAddressInMaps = async (address: string) => {
+	const query = encodeURIComponent(address.trim());
+
+	const url = Platform.select({
+		ios: `maps:0,0?q=${query}`,
+		android: `geo:0,0?q=${query}`,
+		default: `https://www.google.com/maps/search/?api=1&query=${query}`,
+	});
+
+	try {
+		const supported = await Linking.canOpenURL(url);
+		if (supported) {
+			await Linking.openURL(url);
+			return;
+		}
+	} catch {}
+
+	await Linking.openURL(
+		`https://www.google.com/maps/search/?api=1&query=${query}`,
+	);
+};
 
 function formatWeeklyOpeningHours(
 	openingHours: OpeningHours | null | undefined,
@@ -63,6 +95,7 @@ function DetailRow({
 	value,
 	right,
 	multiline = false,
+	onPress,
 }: {
 	theme: Theme;
 	icon: IconName;
@@ -70,6 +103,7 @@ function DetailRow({
 	value?: string;
 	right?: ReactNode;
 	multiline?: boolean;
+	onPress?: () => void;
 }) {
 	return (
 		<View
@@ -95,16 +129,39 @@ function DetailRow({
 
 			{value ? (
 				<View style={styles.rowContent}>
-					<Text
-						style={[
-							styles.rowValue,
-							{ color: theme.textSecondary },
-							multiline && styles.rowValueMultiline,
-						]}
-						numberOfLines={multiline ? undefined : 2}
-					>
-						{value}
-					</Text>
+					{onPress ? (
+						<Pressable
+							onPress={onPress}
+							accessibilityRole="link"
+							accessibilityLabel={`${label}: ${value}`}
+							style={({ pressed }) => [pressed && { opacity: 0.7 }]}
+						>
+							<Text
+								style={[
+									styles.rowValue,
+									{
+										color: theme.primary,
+										textDecorationLine: "underline",
+									},
+									multiline && styles.rowValueMultiline,
+								]}
+								numberOfLines={multiline ? undefined : 2}
+							>
+								{value}
+							</Text>
+						</Pressable>
+					) : (
+						<Text
+							style={[
+								styles.rowValue,
+								{ color: theme.textSecondary },
+								multiline && styles.rowValueMultiline,
+							]}
+							numberOfLines={multiline ? undefined : 2}
+						>
+							{value}
+						</Text>
+					)}
 				</View>
 			) : null}
 		</View>
@@ -158,16 +215,21 @@ export default function StudySpotDetailScreen() {
 
 	const [spot, setSpot] = useState<StudySpot | null>(initialSpot);
 	const [loading, setLoading] = useState(!initialSpot);
+	const [refreshing, setRefreshing] = useState(false);
 	const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-	useEffect(() => {
-		if (!id) return;
+	const fetchSpot = useCallback(
+		async ({
+			isInitial = false,
+			isCancelled,
+		}: {
+			isInitial?: boolean;
+			isCancelled?: () => boolean;
+		} = {}) => {
+			if (!id) return;
 
-		let active = true;
-		const hasCachedForId = spot?.id === id;
-
-		(async () => {
-			if (!hasCachedForId) {
+			const hasCachedForId = spot?.id === id;
+			if (isInitial && !hasCachedForId) {
 				setLoading(true);
 			}
 
@@ -179,10 +241,10 @@ export default function StudySpotDetailScreen() {
 				.eq("id", id)
 				.single();
 
-			if (!active) return;
+			if (isCancelled?.()) return;
 
 			if (error) {
-				if (!hasCachedForId) {
+				if (!hasCachedForId && !spot) {
 					setErrorMsg(error.message);
 				}
 				setLoading(false);
@@ -192,18 +254,32 @@ export default function StudySpotDetailScreen() {
 			setSpot(data as StudySpot);
 			setErrorMsg(null);
 			setLoading(false);
-		})();
+		},
+		[id, spot],
+	);
+
+	useEffect(() => {
+		if (!id) return;
+
+		let active = true;
+		void fetchSpot({ isInitial: true, isCancelled: () => !active });
 
 		return () => {
 			active = false;
 		};
-	}, [id]);
+	}, [id, fetchSpot]);
+
+	const handleRefresh = useCallback(async () => {
+		if (!id) return;
+		setRefreshing(true);
+		try {
+			await fetchSpot();
+		} finally {
+			setRefreshing(false);
+		}
+	}, [id, fetchSpot]);
 
 	const weeklyHours = formatWeeklyOpeningHours(spot?.opening_hours);
-	const coordinates =
-		spot?.latitude != null && spot?.longitude != null
-			? `${spot.latitude.toFixed(5)}, ${spot.longitude.toFixed(5)}`
-			: null;
 
 	return (
 		<SafeAreaView
@@ -237,11 +313,21 @@ export default function StudySpotDetailScreen() {
 				</View>
 			) : (
 				<ScrollView
+					showsVerticalScrollIndicator={false}
 					style={{ backgroundColor: theme.background }}
 					contentContainerStyle={[
 						styles.container,
 						{ paddingBottom: Math.max(insets.bottom, 24) + Spacing.four },
 					]}
+					refreshControl={
+						<RefreshControl
+							refreshing={refreshing}
+							onRefresh={handleRefresh}
+							tintColor={theme.primary}
+							colors={[theme.primary]}
+							progressBackgroundColor={theme.backgroundElement}
+						/>
+					}
 				>
 					<View
 						style={[
@@ -272,14 +358,6 @@ export default function StudySpotDetailScreen() {
 					</View>
 
 					<SectionTitle title="Overzicht" theme={theme} />
-					{spot.address ? (
-						<DetailRow
-							theme={theme}
-							icon="location-outline"
-							label="Adres"
-							value={spot.address}
-						/>
-					) : null}
 					<DetailRow
 						theme={theme}
 						icon="people-outline"
@@ -301,6 +379,7 @@ export default function StudySpotDetailScreen() {
 							icon="location-outline"
 							label="Adres"
 							value={spot.address}
+							onPress={() => openAddressInMaps(spot.address)}
 						/>
 					) : null}
 
