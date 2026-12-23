@@ -197,7 +197,7 @@ export default function StudySpotDetailScreen() {
 		return () => {
 			active = false;
 		};
-	}, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+	}, [id]);
 
 	const weeklyHours = formatWeeklyOpeningHours(spot?.opening_hours);
 	const coordinates =
@@ -295,12 +295,12 @@ export default function StudySpotDetailScreen() {
 							multiline
 						/>
 					) : null}
-					{coordinates ? (
+					{spot.address ? (
 						<DetailRow
 							theme={theme}
-							icon="compass-outline"
-							label="Coördinaten"
-							value={coordinates}
+							icon="location-outline"
+							label="Adres"
+							value={spot.address}
 						/>
 					) : null}
 
