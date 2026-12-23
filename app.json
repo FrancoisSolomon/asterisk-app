@@ -4,7 +4,7 @@
     "slug": "asterisk-app",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/images/icon.png",
+    "icon": "./assets/logo/primair-logo-blauw.png",
     "scheme": "asteriskapp",
     "userInterfaceStyle": "automatic",
     "ios": {
@@ -21,7 +21,7 @@
     },
     "web": {
       "output": "server",
-      "favicon": "./assets/images/favicon.png"
+      "favicon": "./assets/logo/primair-logo-blauw.png"
     },
     "plugins": [
       "expo-router",
@@ -37,6 +37,17 @@
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
-    }
+    },
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "1b17781b-2f40-4d10-a88c-154f414d87c8"
+      }
+    },
+    "owner": "aun-development"
   }
 }
