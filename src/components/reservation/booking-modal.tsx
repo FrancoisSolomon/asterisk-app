@@ -332,7 +332,7 @@ export function BookingModal({
 					]}
 				>
 					<Text style={[styles.modalTitle, { color: theme.text }]}>
-						Reserveren · {spotName}
+						Reserveren
 					</Text>
 					<Pressable onPress={onClose} hitSlop={10}>
 						<Ionicons name="close" size={24} color={theme.text} />
