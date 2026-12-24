@@ -13,6 +13,9 @@
       "bundleIdentifier": "com.aundevelopment.asteriskapp",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false
+      },
+      "runtimeVersion": {
+        "policy": "appVersion"
       }
     },
     "android": {
@@ -24,7 +27,10 @@
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.aundevelopment.asteriskapp"
+      "package": "com.aundevelopment.asteriskapp",
+      "runtimeVersion": {
+        "policy": "appVersion"
+      }
     },
     "web": {
       "output": "server",
@@ -60,6 +66,9 @@
         "projectId": "1b17781b-2f40-4d10-a88c-154f414d87c8"
       }
     },
-    "owner": "aun-development"
+    "owner": "aun-development",
+    "updates": {
+      "url": "https://u.expo.dev/1b17781b-2f40-4d10-a88c-154f414d87c8"
+    }
   }
 }
