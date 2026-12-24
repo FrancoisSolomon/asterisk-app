@@ -452,9 +452,6 @@ export default function ProfileScreen() {
 						</View>
 
 						<View style={styles.footer}>
-							<Text style={[styles.wordmark, { color: theme.mutedForeground }]}>
-								{Constants.expoConfig?.name}
-							</Text>
 							{Constants.expoConfig?.version ? (
 								<Text
 									style={[styles.footerText, { color: theme.textSecondary }]}
@@ -555,11 +552,5 @@ const styles = StyleSheet.create({
 	},
 	signOut: { marginTop: Spacing.five },
 	footer: { alignItems: "center", gap: Spacing.two, marginTop: Spacing.five },
-	wordmark: {
-		fontSize: 26,
-		fontWeight: "800",
-		letterSpacing: -0.5,
-		opacity: 0.45,
-	},
 	footerText: { fontSize: 13 },
 });
