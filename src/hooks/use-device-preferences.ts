@@ -6,19 +6,16 @@ export type ThemeMode = "light" | "dark" | "system";
 export interface DevicePreferences {
 	themeMode: ThemeMode;
 	locationEnabled: boolean;
-	preferredLocation: string;
 }
 
 const STORAGE_KEYS = {
 	themeMode: "@app/theme_mode",
 	locationEnabled: "@app/location_enabled",
-	preferredLocation: "@app/preferred_location",
 } as const;
 
 const DEFAULT_PREFS: DevicePreferences = {
 	themeMode: "system",
 	locationEnabled: true,
-	preferredLocation: "Brugge",
 };
 
 export function useDevicePreferences() {
@@ -30,10 +27,9 @@ export function useDevicePreferences() {
 
 		(async () => {
 			try {
-				const [themeRaw, locEnabledRaw, prefLocRaw] = await Promise.all([
+				const [themeRaw, locEnabledRaw] = await Promise.all([
 					AsyncStorage.getItem(STORAGE_KEYS.themeMode),
 					AsyncStorage.getItem(STORAGE_KEYS.locationEnabled),
-					AsyncStorage.getItem(STORAGE_KEYS.preferredLocation),
 				]);
 
 				if (!active) return;
@@ -49,7 +45,6 @@ export function useDevicePreferences() {
 						locEnabledRaw !== null
 							? locEnabledRaw === "true"
 							: DEFAULT_PREFS.locationEnabled,
-					preferredLocation: prefLocRaw ?? DEFAULT_PREFS.preferredLocation,
 				});
 			} finally {
 				if (active) setLoadingPrefs(false);
@@ -74,22 +69,10 @@ export function useDevicePreferences() {
 		);
 	}, []);
 
-	const setPreferredLocation = useCallback(
-		async (preferredLocation: string) => {
-			setPrefs((prev) => ({ ...prev, preferredLocation }));
-			await AsyncStorage.setItem(
-				STORAGE_KEYS.preferredLocation,
-				preferredLocation,
-			);
-		},
-		[],
-	);
-
 	return {
 		prefs,
 		loadingPrefs,
 		setThemeMode,
 		setLocationEnabled,
-		setPreferredLocation,
 	};
 }

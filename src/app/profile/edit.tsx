@@ -34,22 +34,12 @@ interface SchoolRecord {
 	latitude: number | null;
 }
 
-function getInitials(email?: string | null, fullName?: string | null): string {
-	const source = (fullName || email || "?").trim();
-	const parts = source.split(/[\s@._-]+/).filter(Boolean);
-	if (parts.length >= 2) {
-		return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
-	}
-	return source.slice(0, 2).toUpperCase();
-}
-
 export default function EditProfileScreen() {
 	const { session } = useAuth();
 	const theme = useTheme();
 	const insets = useSafeAreaInsets();
 
 	const userId = session?.user?.id;
-	const email = session?.user?.email;
 
 	const [loading, setLoading] = useState(true);
 	const [refreshing, setRefreshing] = useState(false);
@@ -249,11 +239,6 @@ export default function EditProfileScreen() {
 		setDrawerOpen(false);
 	}, []);
 
-	const handleClearSchool = useCallback(() => {
-		setSelectedSchool(null);
-		setDrawerOpen(false);
-	}, []);
-
 	const handleSave = useCallback(async () => {
 		if (!userId || saving) return;
 		const trimmedName = displayName.trim();
@@ -355,22 +340,24 @@ export default function EditProfileScreen() {
 								onPress={handlePickAvatar}
 								accessibilityRole="button"
 								accessibilityLabel="Avatar wijzigen"
+								accessibilityState={{ busy: uploadingAvatar }}
 								style={styles.avatarButton}
 							>
 								{previewUri ? (
 									<Image source={{ uri: previewUri }} style={styles.avatar} />
 								) : (
 									<View
-										style={[styles.avatar, { backgroundColor: theme.primary }]}
+										style={[
+											styles.avatar,
+											styles.avatarPlaceholder,
+											{ backgroundColor: theme.primary },
+										]}
 									>
-										<Text
-											style={[
-												styles.avatarText,
-												{ color: theme.primaryForeground },
-											]}
-										>
-											{getInitials(email, displayName)}
-										</Text>
+										<Image
+											source={require("@/assets/logo/primair-logo-wit.png")}
+											style={styles.avatarLogo}
+											resizeMode="contain"
+										/>
 									</View>
 								)}
 								{uploadingAvatar ? (
@@ -404,7 +391,11 @@ export default function EditProfileScreen() {
 										onPress={handleRemoveAvatar}
 										style={styles.actionBtn}
 									>
-										<Text style={styles.removeText}>Verwijderen</Text>
+										<Text
+											style={[styles.removeText, { color: theme.destructive }]}
+										>
+											Verwijderen
+										</Text>
 									</Pressable>
 								) : null}
 							</View>
@@ -413,31 +404,46 @@ export default function EditProfileScreen() {
 						<Field
 							icon="person-outline"
 							label="Naam"
+							placeholder="Volledige naam"
 							value={displayName}
 							onChangeText={setDisplayName}
 						/>
 
-						<Pressable
-							onPress={handleOpenDrawer}
-							style={[
-								styles.schoolRow,
-								{ backgroundColor: theme.backgroundElement },
-							]}
-						>
-							<Ionicons
-								name="school-outline"
-								size={20}
-								color={theme.mutedForeground}
-							/>
-							<View style={styles.schoolTextWrap}>
+						<View style={styles.fieldGroup}>
+							<Text style={[styles.fieldLabel, { color: theme.textSecondary }]}>
+								School
+							</Text>
+							<Pressable
+								onPress={handleOpenDrawer}
+								accessibilityRole="button"
+								accessibilityLabel="School kiezen"
+								style={({ pressed }) => [
+									styles.schoolRow,
+									{ backgroundColor: theme.backgroundElement },
+									pressed && { opacity: 0.85 },
+								]}
+							>
+								<Ionicons
+									name="school-outline"
+									size={22}
+									color={theme.mutedForeground}
+									style={{ opacity: 0.6 }}
+								/>
 								<Text
 									numberOfLines={1}
-									style={[styles.schoolValue, { color: theme.text }]}
+									style={[
+										styles.schoolValue,
+										{
+											color: selectedSchool?.name
+												? theme.text
+												: theme.mutedForeground,
+										},
+									]}
 								>
 									{selectedSchool?.name || "Kies een school"}
 								</Text>
-							</View>
-						</Pressable>
+							</Pressable>
+						</View>
 
 						<View style={{ height: 96 }} />
 					</>
@@ -495,7 +501,8 @@ export default function EditProfileScreen() {
 						value={schoolQuery}
 						onChangeText={setSchoolQuery}
 						placeholder="Zoek op naam of stad..."
-						placeholderTextColor="#71717a"
+						placeholderTextColor={theme.mutedForeground}
+						selectionColor={theme.primary}
 						autoFocus
 						style={[
 							styles.drawerSearch,
@@ -512,7 +519,9 @@ export default function EditProfileScreen() {
 							style={styles.drawerStatus}
 						/>
 					) : schoolError ? (
-						<Text style={styles.errorText}>{schoolError}</Text>
+						<Text style={[styles.errorText, { color: theme.destructive }]}>
+							{schoolError}
+						</Text>
 					) : (
 						<FlatList
 							data={schoolResults}
@@ -521,7 +530,11 @@ export default function EditProfileScreen() {
 							keyboardShouldPersistTaps="handled"
 							contentContainerStyle={styles.drawerList}
 							ListEmptyComponent={
-								<Text style={styles.hintText}>Geen scholen gevonden.</Text>
+								<Text
+									style={[styles.hintText, { color: theme.mutedForeground }]}
+								>
+									Geen scholen gevonden.
+								</Text>
 							}
 							renderItem={({ item }) => {
 								const isSelected = selectedSchool?.id === item.id;
@@ -530,16 +543,33 @@ export default function EditProfileScreen() {
 										onPress={() => handleSelectSchool(item)}
 										style={[
 											styles.itemRow,
-											{ backgroundColor: theme.backgroundElement },
+											{
+												backgroundColor: isSelected
+													? `${theme.primary}18`
+													: theme.backgroundElement,
+												borderColor: isSelected ? theme.primary : "transparent",
+											},
 											isSelected && styles.itemRowSelected,
 										]}
 									>
 										<View style={styles.itemText}>
-											<Text style={[styles.itemName, { color: theme.text }]}>
+											<Text
+												style={[
+													styles.itemName,
+													{ color: isSelected ? theme.primary : theme.text },
+												]}
+											>
 												{item.name}
 											</Text>
 											{item.address ? (
-												<Text style={styles.itemAddress}>{item.address}</Text>
+												<Text
+													style={[
+														styles.itemAddress,
+														{ color: theme.textSecondary },
+													]}
+												>
+													{item.address}
+												</Text>
 											) : null}
 										</View>
 										{isSelected ? (
@@ -575,7 +605,14 @@ const styles = StyleSheet.create({
 		justifyContent: "center",
 		alignItems: "center",
 	},
-	avatarText: { fontSize: 30, fontWeight: "700" },
+	avatarPlaceholder: {
+		padding: 16,
+	},
+	avatarLogo: {
+		width: "100%",
+		height: "100%",
+		tintColor: "#ffffff",
+	},
 	avatarOverlay: {
 		position: "absolute",
 		top: 0,
@@ -602,23 +639,25 @@ const styles = StyleSheet.create({
 	avatarActions: { flexDirection: "row", gap: Spacing.four },
 	actionBtn: { paddingVertical: 4, borderRadius: Radius.base },
 	actionText: { fontSize: 15, fontWeight: "600" },
-	removeText: { fontSize: 15, fontWeight: "500", color: "#dc2626" },
+	removeText: { fontSize: 15, fontWeight: "500" },
+	fieldGroup: {
+		gap: Spacing.two,
+	},
+	fieldLabel: {
+		fontSize: 14,
+		paddingHorizontal: Spacing.one,
+	},
 	schoolRow: {
 		flexDirection: "row",
 		alignItems: "center",
-		gap: Spacing.two,
-		marginTop: Spacing.two,
+		gap: 12,
 		paddingHorizontal: 14,
-		paddingVertical: 12,
-		borderRadius: Radius.base,
-	},
-	schoolTextWrap: {
-		flex: 1,
-		gap: 2,
+		paddingVertical: 14,
+		borderRadius: Radius.base + 4,
 	},
 	schoolValue: {
+		flex: 1,
 		fontSize: 16,
-		fontWeight: "500",
 	},
 	floatingBar: {
 		position: "absolute",
@@ -657,10 +696,6 @@ const styles = StyleSheet.create({
 		borderRadius: Radius.base,
 		fontSize: 16,
 	},
-	clearBtn: {
-		alignSelf: "flex-start",
-		paddingVertical: 4,
-	},
 	drawerStatus: {
 		paddingVertical: 24,
 	},
@@ -675,10 +710,11 @@ const styles = StyleSheet.create({
 		paddingHorizontal: 14,
 		paddingVertical: 12,
 		borderRadius: Radius.base,
+		borderWidth: 1,
+		borderColor: "transparent",
 	},
 	itemRowSelected: {
 		borderWidth: 1,
-		borderColor: "rgba(59,130,246,0.6)",
 	},
 	itemText: {
 		flex: 1,
@@ -690,16 +726,13 @@ const styles = StyleSheet.create({
 	},
 	itemAddress: {
 		fontSize: 12,
-		color: "#71717a",
 	},
 	hintText: {
 		fontSize: 14,
-		color: "#71717a",
 		paddingVertical: 12,
 	},
 	errorText: {
 		fontSize: 14,
-		color: "#dc2626",
 		paddingVertical: 12,
 	},
 });

@@ -1,0 +1,366 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+	ActivityIndicator,
+	Alert,
+	Pressable,
+	StyleSheet,
+	Text,
+	View,
+} from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import { Stack, useRouter } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import {
+	PrimaryButton,
+	SettingsScreen,
+	useTheme,
+} from "@/components/settings-ui";
+import { MaxContentWidth, Radius, Spacing } from "@/constants/theme";
+import { cancelReservationNotifications } from "@/lib/reservation-notifications";
+import { formatReservationRange } from "@/lib/reservation-time";
+import { supabase } from "@/lib/supabase";
+import { useAuth } from "@/providers/auth-provider";
+
+type ReservationMode = "current" | "past" | "cancelled";
+
+type SpotSummary = {
+	name: string;
+	building: string | null;
+	city: string | null;
+};
+
+type ReservationWithSpot = {
+	id: string;
+	study_spot_id: string;
+	starts_at: string;
+	ends_at: string;
+	status: "confirmed" | "cancelled";
+	cancelled_at: string | null;
+	study_spots: SpotSummary | SpotSummary[] | null;
+};
+
+function getSpot(
+	studySpots: ReservationWithSpot["study_spots"],
+): SpotSummary | null {
+	if (!studySpots) return null;
+	return Array.isArray(studySpots) ? (studySpots[0] ?? null) : studySpots;
+}
+
+export function ReservationsListScreen({
+	mode,
+	title,
+}: {
+	mode: ReservationMode;
+	title: string;
+}) {
+	const router = useRouter();
+	const { session } = useAuth();
+	const theme = useTheme();
+	const insets = useSafeAreaInsets();
+
+	const userId = session?.user?.id;
+
+	const [loading, setLoading] = useState(true);
+	const [refreshing, setRefreshing] = useState(false);
+	const [items, setItems] = useState<ReservationWithSpot[]>([]);
+	const [cancellingId, setCancellingId] = useState<string | null>(null);
+
+	const fetchReservations = useCallback(
+		async ({ isInitial = false }: { isInitial?: boolean } = {}) => {
+			if (!userId) {
+				setItems([]);
+				setLoading(false);
+				return;
+			}
+			if (isInitial) setLoading(true);
+
+			let query = supabase
+				.from("study_spot_reservations")
+				.select(
+					"id, study_spot_id, starts_at, ends_at, status, cancelled_at, study_spots:study_spot_id (name, building, city)",
+				)
+				.eq("user_id", userId);
+
+			if (mode === "current") {
+				query = query
+					.eq("status", "confirmed")
+					.order("starts_at", { ascending: true });
+			} else if (mode === "cancelled") {
+				query = query
+					.eq("status", "cancelled")
+					.order("cancelled_at", { ascending: false, nullsFirst: false })
+					.order("starts_at", { ascending: false });
+			} else {
+				query = query
+					.eq("status", "confirmed")
+					.order("starts_at", { ascending: false });
+			}
+
+			const { data, error } = await query;
+
+			if (error) {
+				Alert.alert("Laden mislukt", error.message);
+			} else if (data) {
+				setItems(data as ReservationWithSpot[]);
+			}
+			setLoading(false);
+		},
+		[mode, userId],
+	);
+
+	useEffect(() => {
+		void fetchReservations({ isInitial: true });
+	}, [fetchReservations]);
+
+	const handleRefresh = useCallback(async () => {
+		setRefreshing(true);
+		try {
+			await fetchReservations({ isInitial: false });
+		} finally {
+			setRefreshing(false);
+		}
+	}, [fetchReservations]);
+
+	const handleCancel = useCallback(
+		(item: ReservationWithSpot) => {
+			const spot = getSpot(item.study_spots);
+			const label = `${spot?.name ?? "Studieplek"} (${formatReservationRange(item.starts_at, item.ends_at)})`;
+
+			Alert.alert("Reservatie annuleren", `Wil je ${label} annuleren?`, [
+				{ text: "Behouden", style: "cancel" },
+				{
+					text: "Annuleren",
+					style: "destructive",
+					onPress: async () => {
+						setCancellingId(item.id);
+						try {
+							const { error } = await supabase.rpc(
+								"cancel_study_spot_reservation",
+								{ p_reservation_id: item.id },
+							);
+							if (error) {
+								Alert.alert("Annuleren mislukt", error.message);
+								return;
+							}
+							await cancelReservationNotifications(item.id).catch(() => {});
+							await fetchReservations({ isInitial: false });
+						} finally {
+							setCancellingId(null);
+						}
+					},
+				},
+			]);
+		},
+		[fetchReservations],
+	);
+
+	const filteredItems = useMemo(() => {
+		const now = Date.now();
+		if (mode === "current") {
+			return items.filter(
+				(r) => r.status === "confirmed" && new Date(r.ends_at).getTime() >= now,
+			);
+		}
+		if (mode === "cancelled") {
+			return items.filter((r) => r.status === "cancelled");
+		}
+		return items.filter(
+			(r) => r.status === "confirmed" && new Date(r.ends_at).getTime() < now,
+		);
+	}, [items, mode]);
+
+	const palette = useMemo(() => {
+		if (mode === "current") {
+			return {
+				accent: theme.primary,
+				cardBg: `${theme.primary}12`,
+				border: `${theme.primary}55`,
+				icon: "calendar-outline" as const,
+				emptyMessage: "Je hebt momenteel geen actieve reservaties.",
+			};
+		}
+		if (mode === "cancelled") {
+			return {
+				accent: theme.destructive,
+				cardBg: `${theme.destructive}12`,
+				border: `${theme.destructive}55`,
+				icon: "close-circle-outline" as const,
+				emptyMessage: "Je hebt geen geannuleerde reservaties.",
+			};
+		}
+		return {
+			accent: theme.textSecondary,
+			cardBg: theme.backgroundElement,
+			border: theme.border ?? "transparent",
+			icon: "time-outline" as const,
+			emptyMessage: "Je hebt nog geen verlopen reservaties.",
+		};
+	}, [mode, theme]);
+
+	return (
+		<View style={{ flex: 1 }}>
+			<SettingsScreen refreshing={refreshing} onRefresh={handleRefresh}>
+				<Stack.Screen options={{ title, headerRight: undefined }} />
+
+				{loading ? (
+					<ActivityIndicator color={theme.primary} style={styles.loader} />
+				) : filteredItems.length === 0 ? (
+					<View
+						style={[
+							styles.emptyCard,
+							{
+								backgroundColor: palette.cardBg,
+								borderColor: palette.border,
+							},
+						]}
+					>
+						<Ionicons name={palette.icon} size={24} color={palette.accent} />
+						<Text style={[styles.emptyText, { color: theme.textSecondary }]}>
+							{palette.emptyMessage}
+						</Text>
+					</View>
+				) : (
+					<View style={styles.list}>
+						{filteredItems.map((item) => {
+							const spot = getSpot(item.study_spots);
+
+							return (
+								<View
+									key={item.id}
+									style={[
+										styles.card,
+										{
+											backgroundColor: palette.cardBg,
+											borderColor: palette.border,
+										},
+									]}
+								>
+									<Pressable
+										onPress={() =>
+											router.push(`/study-spot/${item.study_spot_id}`)
+										}
+										style={styles.cardMain}
+									>
+										<Text
+											style={[styles.spotName, { color: theme.text }]}
+											numberOfLines={1}
+										>
+											{spot?.name ?? "Studieplek"}
+										</Text>
+										<Text
+											style={[styles.meta, { color: theme.textSecondary }]}
+											numberOfLines={1}
+										>
+											{[spot?.building, spot?.city].filter(Boolean).join(" · ")}
+										</Text>
+										<Text style={[styles.time, { color: palette.accent }]}>
+											{formatReservationRange(item.starts_at, item.ends_at)}
+										</Text>
+									</Pressable>
+
+									{mode === "current" ? (
+										<Pressable
+											onPress={() => handleCancel(item)}
+											disabled={cancellingId === item.id}
+											style={[
+												styles.cancelBtn,
+												{ borderColor: `${theme.destructive}55` },
+											]}
+										>
+											{cancellingId === item.id ? (
+												<ActivityIndicator
+													size="small"
+													color={theme.destructive}
+												/>
+											) : (
+												<Text
+													style={[
+														styles.cancelText,
+														{ color: theme.destructive },
+													]}
+												>
+													Annuleren
+												</Text>
+											)}
+										</Pressable>
+									) : null}
+								</View>
+							);
+						})}
+					</View>
+				)}
+
+				<View style={{ height: 96 }} />
+			</SettingsScreen>
+
+			<View
+				pointerEvents="box-none"
+				style={[
+					styles.floatingBar,
+					{ paddingBottom: Math.max(insets.bottom, Spacing.two) },
+				]}
+			>
+				<View style={styles.floatingInner}>
+					<PrimaryButton
+						title="Studieplek zoeken"
+						onPress={() => router.push("/")}
+					/>
+				</View>
+			</View>
+		</View>
+	);
+}
+
+const styles = StyleSheet.create({
+	loader: { marginTop: Spacing.four },
+	list: { gap: Spacing.two, marginTop: Spacing.two },
+	emptyCard: {
+		flexDirection: "row",
+		alignItems: "center",
+		gap: Spacing.two,
+		padding: 16,
+		borderRadius: Radius.base,
+		borderWidth: 1,
+		marginTop: Spacing.two,
+	},
+	emptyText: { flex: 1, fontSize: 15 },
+	card: {
+		flexDirection: "row",
+		alignItems: "center",
+		justifyContent: "space-between",
+		paddingHorizontal: 14,
+		paddingVertical: 12,
+		borderRadius: Radius.base,
+		borderWidth: 1,
+		gap: Spacing.two,
+	},
+	cardMain: { flex: 1, gap: 2 },
+	spotName: { fontSize: 16, fontWeight: "600" },
+	meta: { fontSize: 13 },
+	time: { fontSize: 13, fontWeight: "600", marginTop: 2 },
+	cancelBtn: {
+		paddingHorizontal: 10,
+		paddingVertical: 6,
+		borderRadius: Radius.base,
+		borderWidth: 1,
+	},
+	cancelText: { fontSize: 13, fontWeight: "600" },
+	floatingBar: {
+		position: "absolute",
+		left: 0,
+		right: 0,
+		bottom: 0,
+		paddingHorizontal: 20,
+	},
+	floatingInner: {
+		width: "100%",
+		maxWidth: MaxContentWidth,
+		alignSelf: "center",
+		shadowColor: "#000000",
+		shadowOffset: { width: 0, height: 6 },
+		shadowOpacity: 0.16,
+		shadowRadius: 12,
+		elevation: 6,
+	},
+});

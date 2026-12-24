@@ -27,14 +27,14 @@ export default function TabsLayout() {
 				/>
 			</NativeTabs.Trigger>
 
-			<NativeTabs.Trigger name="search">
+			<NativeTabs.Trigger name="search" role="search">
 				<NativeTabs.Trigger.Label hidden />
 				<NativeTabs.Trigger.Icon
 					sf={{ default: "magnifyingglass", selected: "magnifyingglass" }}
 				/>
 			</NativeTabs.Trigger>
 
-			<NativeTabs.Trigger name="profile" role="search">
+			<NativeTabs.Trigger name="profile">
 				<NativeTabs.Trigger.Label hidden />
 				<NativeTabs.Trigger.Icon
 					sf={{ default: "asterisk.circle", selected: "asterisk.circle.fill" }}

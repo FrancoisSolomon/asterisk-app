@@ -45,45 +45,70 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 		}
 	}
 
+	async function clearInvalidAccount(mountedRef: { current: boolean }) {
+		await supabase.auth.signOut().catch(() => {});
+		if (!mountedRef.current) return;
+		setSession(null);
+		setProfile(null);
+	}
+
+	async function syncSession(
+		nextSession: Session | null,
+		mountedRef: { current: boolean },
+	) {
+		if (!mountedRef.current) return;
+
+		if (!nextSession?.user?.id) {
+			setSession(null);
+			setProfile(null);
+			return;
+		}
+
+		// Controleer of het auth-account nog echt bestaat op de server
+		const { data: userData, error: userError } = await supabase.auth.getUser();
+		if (!mountedRef.current) return;
+
+		if (userError || !userData.user) {
+			await clearInvalidAccount(mountedRef);
+			return;
+		}
+
+		setSession(nextSession);
+		await loadProfile(userData.user.id);
+	}
+
 	async function refreshProfile() {
 		if (!session?.user?.id) return;
 		await loadProfile(session.user.id);
 	}
 
 	useEffect(() => {
-		let mounted = true;
+		const mountedRef = { current: true };
 
 		supabase.auth.getSession().then(async ({ data }) => {
-			if (!mounted) return;
-			const nextSession = data.session ?? null;
-			setSession(nextSession);
-
-			if (nextSession?.user?.id) {
-				await loadProfile(nextSession.user.id);
-			} else {
-				setProfile(null);
-			}
-
-			if (mounted) setLoading(false);
+			if (!mountedRef.current) return;
+			await syncSession(data.session ?? null, mountedRef);
+			if (mountedRef.current) setLoading(false);
 		});
 
 		const { data: listener } = supabase.auth.onAuthStateChange(
-			async (_event, nextSession) => {
-				if (!mounted) return;
-				setSession(nextSession);
+			async (event, nextSession) => {
+				if (!mountedRef.current) return;
 
-				if (nextSession?.user?.id) {
-					await loadProfile(nextSession.user.id);
-				} else {
+				if (event === "SIGNED_OUT") {
+					setSession(null);
 					setProfile(null);
+					setLoading(false);
+					return;
 				}
 
-				setLoading(false);
+				await syncSession(nextSession, mountedRef);
+				if (mountedRef.current) setLoading(false);
 			},
 		);
 
 		return () => {
-			mounted = false;
+			mountedRef.current = false;
 			listener.subscription.unsubscribe();
 		};
 	}, []);

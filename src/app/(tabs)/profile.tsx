@@ -27,6 +27,8 @@ import {
 	useSafeAreaInsets,
 } from "react-native-safe-area-context";
 
+import * as Haptics from "expo-haptics";
+
 import { Colors, MaxContentWidth, Radius, Spacing } from "@/constants/theme";
 import { useDevicePreferences } from "@/hooks/use-device-preferences";
 import { supabase } from "@/lib/supabase";
@@ -49,19 +51,10 @@ type ProfileSummary = {
 type IconName = ComponentProps<typeof Ionicons>["name"];
 type Theme = (typeof Colors)["light"] | (typeof Colors)["dark"];
 
-function getInitials(email?: string | null, fullName?: string | null): string {
-	const source = (fullName || email || "?").trim();
-	const parts = source.split(/[\s@._-]+/).filter(Boolean);
-	if (parts.length >= 2) {
-		return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
-	}
-	return source.slice(0, 2).toUpperCase();
-}
-
-/** Eén lijstrij: icoon, label en rechts een chevron of eigen element. */
 function Row({
 	theme,
 	icon,
+	iconColor = theme.primary,
 	label,
 	value,
 	right,
@@ -70,6 +63,7 @@ function Row({
 }: {
 	theme: Theme;
 	icon: IconName;
+	iconColor?: string;
 	label: string;
 	value?: string;
 	right?: ReactNode;
@@ -86,12 +80,7 @@ function Row({
 				pressed && { backgroundColor: theme.backgroundElement },
 			]}
 		>
-			<Ionicons
-				name={icon}
-				size={24}
-				color={theme.mutedForeground}
-				style={styles.icon}
-			/>
+			<Ionicons name={icon} size={24} color={iconColor} style={styles.icon} />
 			<Text style={[styles.rowLabel, { color: theme.text }]} numberOfLines={1}>
 				{label}
 			</Text>
@@ -183,6 +172,9 @@ export default function ProfileScreen() {
 
 	const handleRefresh = useCallback(async () => {
 		if (!user?.id) return;
+		void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(
+			() => undefined,
+		);
 		setRefreshing(true);
 		try {
 			await Promise.all([
@@ -332,16 +324,17 @@ export default function ProfileScreen() {
 								<Image source={{ uri: avatarUrl }} style={styles.avatar} />
 							) : (
 								<View
-									style={[styles.avatar, { backgroundColor: theme.primary }]}
+									style={[
+										styles.avatar,
+										styles.avatarPlaceholder,
+										{ backgroundColor: theme.primary },
+									]}
 								>
-									<Text
-										style={[
-											styles.avatarText,
-											{ color: theme.primaryForeground },
-										]}
-									>
-										{getInitials(currentEmail, effectiveName)}
-									</Text>
+									<Image
+										source={require("@/assets/logo/primair-logo-wit.png")}
+										style={styles.avatarLogo}
+										resizeMode="contain"
+									/>
 								</View>
 							)}
 							<View style={styles.profileInfo}>
@@ -376,14 +369,27 @@ export default function ProfileScreen() {
 							onPress={() => router.push("/profile/security")}
 						/>
 
-						{sectionTitle("Voorkeuren")}
+						{sectionTitle("Reservaties")}
 						<Row
 							theme={theme}
-							icon="location-outline"
-							label="Voorkeur stad"
-							value={prefs.preferredLocation || "Brugge"}
-							onPress={() => router.push("/profile/location")}
+							icon="calendar-outline"
+							label="Huidige reservaties"
+							onPress={() => router.push("/profile/reservations/current")}
 						/>
+						<Row
+							theme={theme}
+							icon="time-outline"
+							label="Verlopen reservaties"
+							onPress={() => router.push("/profile/reservations/past")}
+						/>
+						<Row
+							theme={theme}
+							icon="close-circle-outline"
+							label="Geannuleerde reservaties"
+							onPress={() => router.push("/profile/reservations/cancelled")}
+						/>
+
+						{sectionTitle("Voorkeuren")}
 						<Row
 							theme={theme}
 							icon="navigate-outline"
@@ -395,9 +401,7 @@ export default function ProfileScreen() {
 							)}
 						/>
 
-						{sectionTitle(
-							savingNotifications ? "Meldingen (opslaan...)" : "Meldingen",
-						)}
+						{sectionTitle("Meldingen")}
 						<Row
 							theme={theme}
 							icon="notifications-outline"
@@ -433,6 +437,7 @@ export default function ProfileScreen() {
 							<Row
 								theme={theme}
 								icon="log-out-outline"
+								iconColor={theme.destructive}
 								label="Uitloggen"
 								onPress={confirmSignOut}
 								disabled={signingOut}
@@ -514,7 +519,14 @@ const styles = StyleSheet.create({
 		justifyContent: "center",
 		alignItems: "center",
 	},
-	avatarText: { fontSize: 17, fontWeight: "600" },
+	avatarPlaceholder: {
+		padding: 8,
+	},
+	avatarLogo: {
+		width: "100%",
+		height: "100%",
+		tintColor: "#ffffff",
+	},
 	profileInfo: { flex: 1, gap: Spacing.half },
 	name: { fontSize: 18, fontWeight: "600" },
 	editRow: { flexDirection: "row", alignItems: "center", gap: Spacing.half },

@@ -11,6 +11,7 @@ import {
 	View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import * as Haptics from "expo-haptics";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { Colors, MaxContentWidth, Radius, Spacing } from "@/constants/theme";
@@ -29,6 +30,15 @@ export function SettingsScreen({
 	onRefresh?: () => void | Promise<void>;
 }) {
 	const theme = useTheme();
+
+	const handleRefresh = () => {
+		if (!onRefresh) return;
+		void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(
+			() => undefined,
+		);
+		void onRefresh();
+	};
+
 	return (
 		<SafeAreaView
 			style={{ flex: 1, backgroundColor: theme.background }}
@@ -42,7 +52,7 @@ export function SettingsScreen({
 					onRefresh ? (
 						<RefreshControl
 							refreshing={refreshing}
-							onRefresh={onRefresh}
+							onRefresh={handleRefresh}
 							tintColor={theme.primary}
 							colors={[theme.primary]}
 							progressBackgroundColor={theme.backgroundElement}
@@ -59,10 +69,12 @@ export function SettingsScreen({
 export function Field({
 	icon,
 	label,
+	placeholder,
 	...props
 }: TextInputProps & {
 	icon: ComponentProps<typeof Ionicons>["name"];
 	label: string;
+	placeholder?: string;
 }) {
 	const theme = useTheme();
 	return (
@@ -81,6 +93,7 @@ export function Field({
 				/>
 				<TextInput
 					accessibilityLabel={label}
+					placeholder={placeholder}
 					placeholderTextColor={theme.mutedForeground}
 					selectionColor={theme.primary}
 					style={[styles.input, { color: theme.text }]}
@@ -101,9 +114,15 @@ export function PrimaryButton({
 	disabled?: boolean;
 }) {
 	const theme = useTheme();
+
+	const handlePress = () => {
+		void Haptics.selectionAsync().catch(() => undefined);
+		onPress();
+	};
+
 	return (
 		<Pressable
-			onPress={onPress}
+			onPress={handlePress}
 			disabled={disabled}
 			accessibilityRole="button"
 			style={({ pressed }) => [

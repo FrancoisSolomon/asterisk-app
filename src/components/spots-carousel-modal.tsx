@@ -91,8 +91,6 @@ const SpotCard = memo(function SpotCard({
 				},
 			]}
 		>
-			<View style={[styles.dragHandle, { backgroundColor: theme.border }]} />
-
 			<View style={styles.cardHeader}>
 				<View style={styles.headerTextGroup}>
 					<Text style={[styles.counterText, { color: theme.primary }]}>
@@ -325,7 +323,7 @@ export const SpotsCarouselModal = memo(function SpotsCarouselModal({
 	return (
 		<View style={styles.overlayRoot} pointerEvents="box-none">
 			<View
-				style={[styles.sheetContainer, { paddingBottom: 100 }]}
+				style={[styles.sheetContainer, { paddingBottom: 112 }]}
 				pointerEvents="box-none"
 			>
 				<FlatList
@@ -375,21 +373,9 @@ const styles = StyleSheet.create({
 		borderWidth: 1,
 		borderRadius: 24,
 		paddingHorizontal: 18,
-		paddingTop: 8,
+		paddingTop: 14,
 		paddingBottom: 12,
 		maxHeight: SCREEN_HEIGHT * 0.34,
-		shadowColor: "#000",
-		shadowOpacity: 0.18,
-		shadowRadius: 18,
-		shadowOffset: { width: 0, height: 8 },
-		elevation: 10,
-	},
-	dragHandle: {
-		width: 38,
-		height: 4,
-		borderRadius: 999,
-		alignSelf: "center",
-		marginBottom: 8,
 	},
 	cardHeader: {
 		flexDirection: "row",
