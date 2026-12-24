@@ -380,7 +380,7 @@ export const SpotsCarouselModal = memo(function SpotsCarouselModal({
 	return (
 		<View style={styles.overlayRoot} pointerEvents="box-none">
 			<View
-				style={[styles.sheetContainer, { paddingBottom: 112 }]}
+				style={[styles.sheetContainer, { paddingBottom: 110 }]}
 				pointerEvents="box-none"
 			>
 				<FlatList
