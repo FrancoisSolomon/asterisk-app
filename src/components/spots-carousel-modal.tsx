@@ -1,3 +1,4 @@
+import { SymbolView } from "expo-symbols";
 import { memo, useCallback, useEffect, useMemo, useRef } from "react";
 import {
 	Dimensions,
@@ -10,7 +11,6 @@ import {
 	useColorScheme,
 	View,
 } from "react-native";
-import { SymbolView } from "expo-symbols";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Colors, Radius } from "@/constants/theme";
