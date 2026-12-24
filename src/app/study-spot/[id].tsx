@@ -22,14 +22,18 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
-import { Stack, useLocalSearchParams } from "expo-router";
+import {
+	Stack,
+	useFocusEffect,
+	useLocalSearchParams,
+	useRouter,
+} from "expo-router";
 import {
 	SafeAreaView,
 	useSafeAreaInsets,
 } from "react-native-safe-area-context";
 
 import { useTheme } from "@/components/settings-ui";
-import { BookingModal } from "@/components/reservation/booking-modal";
 import { MyReservationsSection } from "@/components/reservation/my-reservations-section";
 import { MaxContentWidth, Radius, Spacing } from "@/constants/theme";
 import {
@@ -37,14 +41,29 @@ import {
 	setStudySpotFavorite,
 } from "@/lib/favorite-spots";
 import { cancelReservationNotifications } from "@/lib/reservation-notifications";
-import { formatReservationRange } from "@/lib/reservation-time";
+import {
+	formatReservationRange,
+	getDateIsoInTimezone,
+	RESERVATION_TIMEZONE,
+} from "@/lib/reservation-time";
 import { getSelectedSpot } from "@/lib/selected-spot-store";
 import { supabase } from "@/lib/supabase";
 import type { ReservationRow } from "@/types/reservations";
-import type { DayKey, OpeningHours, StudySpot } from "@/types/study-spot";
+import type {
+	DayKey,
+	OpeningHours,
+	StudySpot,
+	StudyTable,
+} from "@/types/study-spot";
 
 type IconName = ComponentProps<typeof Ionicons>["name"];
 type Theme = ReturnType<typeof useTheme>;
+
+type OccupancyRow = {
+	table_id: string;
+	starts_at: string;
+	ends_at: string;
+};
 
 const DAY_LABELS: { key: DayKey; label: string }[] = [
 	{ key: "mon", label: "Ma" },
@@ -65,6 +84,22 @@ const JS_DAY_TO_KEY: DayKey[] = [
 	"fri",
 	"sat",
 ];
+
+function formatFloorLabel(floor: number): string {
+	return floor === 0 ? "Gelijkvloers" : `Verdiep ${floor}`;
+}
+
+function formatFloorsSummary(floors: number[]): string {
+	if (floors.length === 0) return "";
+	const hasGroundFloor = floors.includes(0);
+	const upperFloorsCount = floors.filter((f) => f > 0).length;
+
+	if (hasGroundFloor && upperFloorsCount === 0) return "gelijkvloers";
+	if (hasGroundFloor) {
+		return `gelijkvloers + ${upperFloorsCount} ${upperFloorsCount === 1 ? "verdiep" : "verdiepen"}`;
+	}
+	return `${floors.length} ${floors.length === 1 ? "verdiep" : "verdiepen"}`;
+}
 
 const openAddressInMaps = async (address: string) => {
 	const query = encodeURIComponent(address.trim());
@@ -266,7 +301,207 @@ function AmenityPill({
 	);
 }
 
+function TableCard({
+	table,
+	isOccupiedNow,
+	theme,
+	onPress,
+}: {
+	table: StudyTable;
+	isOccupiedNow: boolean;
+	theme: Theme;
+	onPress: (table: StudyTable) => void;
+}) {
+	return (
+		<Pressable
+			disabled={isOccupiedNow}
+			onPress={() => onPress(table)}
+			accessibilityState={{ disabled: isOccupiedNow }}
+			style={({ pressed }) => [
+				styles.tableCard,
+				{ backgroundColor: theme.backgroundElement },
+				isOccupiedNow && styles.tableCardDisabled,
+				pressed && !isOccupiedNow && { opacity: 0.85 },
+			]}
+		>
+			<View style={styles.tableHeader}>
+				<Text
+					style={[
+						styles.tableTitle,
+						{ color: isOccupiedNow ? theme.mutedForeground : theme.text },
+					]}
+				>
+					Tafel {table.table_number}
+				</Text>
+				<Text style={[styles.tableFloor, { color: theme.textSecondary }]}>
+					{isOccupiedNow ? "Bezet" : formatFloorLabel(table.floor)}
+				</Text>
+			</View>
+
+			<View style={styles.tableBadges}>
+				{table.has_power ? (
+					<View
+						style={[
+							styles.miniBadge,
+							{ backgroundColor: theme.backgroundSelected },
+						]}
+					>
+						<Ionicons name="flash-outline" size={12} color={theme.primary} />
+						<Text style={[styles.miniBadgeText, { color: theme.primary }]}>
+							Stroom
+						</Text>
+					</View>
+				) : null}
+				{table.is_quiet_zone ? (
+					<View
+						style={[
+							styles.miniBadge,
+							{ backgroundColor: theme.backgroundSelected },
+						]}
+					>
+						<Ionicons
+							name="volume-mute-outline"
+							size={12}
+							color={theme.primary}
+						/>
+						<Text style={[styles.miniBadgeText, { color: theme.primary }]}>
+							Stilte
+						</Text>
+					</View>
+				) : null}
+			</View>
+		</Pressable>
+	);
+}
+
+function FloorsAndTablesSection({
+	tables,
+	occupiedTableIds,
+	loading,
+	theme,
+	onSelectTable,
+}: {
+	tables: StudyTable[];
+	occupiedTableIds: Set<string>;
+	loading: boolean;
+	theme: Theme;
+	onSelectTable: (table: StudyTable) => void;
+}) {
+	const [selectedFloor, setSelectedFloor] = useState<number | "all">("all");
+
+	const floors = useMemo(() => {
+		const set = new Set<number>();
+		for (const t of tables) set.add(t.floor);
+		return Array.from(set).sort((a, b) => a - b);
+	}, [tables]);
+
+	useEffect(() => {
+		if (
+			selectedFloor !== "all" &&
+			floors.length > 0 &&
+			!floors.includes(selectedFloor)
+		) {
+			setSelectedFloor("all");
+		}
+	}, [floors, selectedFloor]);
+
+	const filteredTables = useMemo(() => {
+		if (selectedFloor === "all") return tables;
+		return tables.filter((t) => t.floor === selectedFloor);
+	}, [tables, selectedFloor]);
+
+	if (loading && tables.length === 0) {
+		return (
+			<View style={styles.tablesLoading}>
+				<ActivityIndicator size="small" color={theme.primary} />
+			</View>
+		);
+	}
+
+	if (tables.length === 0) {
+		return (
+			<Text style={[styles.emptyTablesText, { color: theme.textSecondary }]}>
+				Nog geen tafels geconfigureerd voor deze locatie.
+			</Text>
+		);
+	}
+
+	return (
+		<View style={styles.floorsBlock}>
+			<ScrollView
+				horizontal
+				showsHorizontalScrollIndicator={false}
+				contentContainerStyle={styles.floorChipsRow}
+			>
+				<Pressable
+					onPress={() => setSelectedFloor("all")}
+					style={[
+						styles.floorChip,
+						{
+							backgroundColor:
+								selectedFloor === "all"
+									? theme.primary
+									: theme.backgroundElement,
+						},
+					]}
+				>
+					<Text
+						style={[
+							styles.floorChipText,
+							{
+								color: selectedFloor === "all" ? "#fff" : theme.text,
+							},
+						]}
+					>
+						Alle
+					</Text>
+				</Pressable>
+
+				{floors.map((floor) => {
+					const active = selectedFloor === floor;
+					return (
+						<Pressable
+							key={floor}
+							onPress={() => setSelectedFloor(floor)}
+							style={[
+								styles.floorChip,
+								{
+									backgroundColor: active
+										? theme.primary
+										: theme.backgroundElement,
+								},
+							]}
+						>
+							<Text
+								style={[
+									styles.floorChipText,
+									{ color: active ? "#fff" : theme.text },
+								]}
+							>
+								{formatFloorLabel(floor)}
+							</Text>
+						</Pressable>
+					);
+				})}
+			</ScrollView>
+
+			<View style={styles.tablesGrid}>
+				{filteredTables.map((table) => (
+					<TableCard
+						key={table.id}
+						table={table}
+						isOccupiedNow={occupiedTableIds.has(table.id)}
+						theme={theme}
+						onPress={onSelectTable}
+					/>
+				))}
+			</View>
+		</View>
+	);
+}
+
 export default function StudySpotDetailScreen() {
+	const router = useRouter();
 	const { id } = useLocalSearchParams<{ id: string }>();
 	const insets = useSafeAreaInsets();
 	const theme = useTheme();
@@ -277,6 +512,12 @@ export default function StudySpotDetailScreen() {
 	const [spot, setSpot] = useState<StudySpot | null>(initialSpot);
 	const spotRef = useRef<StudySpot | null>(initialSpot);
 	spotRef.current = spot;
+
+	const [tables, setTables] = useState<StudyTable[]>([]);
+	const [loadingTables, setLoadingTables] = useState(false);
+
+	const [occupancyRows, setOccupancyRows] = useState<OccupancyRow[]>([]);
+	const [nowTick, setNowTick] = useState(() => Date.now());
 
 	const [loading, setLoading] = useState(!initialSpot);
 	const [refreshing, setRefreshing] = useState(false);
@@ -289,10 +530,13 @@ export default function StudySpotDetailScreen() {
 	const [reservations, setReservations] = useState<ReservationRow[]>([]);
 	const [loadingReservations, setLoadingReservations] = useState(false);
 	const [cancellingId, setCancellingId] = useState<string | null>(null);
-	const [bookingOpen, setBookingOpen] = useState(false);
-	const [refreshToken, setRefreshToken] = useState(0);
 
 	const heartScale = useRef(new Animated.Value(1)).current;
+
+	useEffect(() => {
+		const timer = setInterval(() => setNowTick(Date.now()), 30_000);
+		return () => clearInterval(timer);
+	}, []);
 
 	const animateHeart = useCallback(
 		(favorited: boolean) => {
@@ -362,7 +606,7 @@ export default function StudySpotDetailScreen() {
 			const { data, error } = await supabase
 				.from("study_spots")
 				.select(
-					"id, name, building, floor_or_area, address, city, description, has_power, has_wifi, has_coffee, is_quiet_zone, opening_hours, total_seats, latitude, longitude",
+					"id, name, building, floor_or_area, address, city, description, has_wifi, has_coffee, has_water, has_relax_room, opening_hours, total_seats, latitude, longitude",
 				)
 				.eq("id", id)
 				.single();
@@ -380,6 +624,46 @@ export default function StudySpotDetailScreen() {
 		[id],
 	);
 
+	const fetchTables = useCallback(async () => {
+		if (!id) {
+			setTables([]);
+			return;
+		}
+		setLoadingTables(true);
+		const { data, error } = await supabase
+			.from("study_tables")
+			.select(
+				"id, study_spot_id, floor, table_number, has_power, is_quiet_zone, is_active",
+			)
+			.eq("study_spot_id", id)
+			.eq("is_active", true)
+			.order("floor", { ascending: true })
+			.order("table_number", { ascending: true });
+		setLoadingTables(false);
+		if (!error && data) {
+			setTables(data as StudyTable[]);
+		}
+	}, [id]);
+
+	const fetchOccupancy = useCallback(async () => {
+		if (!id) {
+			setOccupancyRows([]);
+			return;
+		}
+		const todayIso = getDateIsoInTimezone(0, RESERVATION_TIMEZONE);
+		const { data, error } = await supabase.rpc(
+			"get_study_spot_table_occupancy",
+			{
+				p_study_spot_id: id,
+				p_date: todayIso,
+				p_timezone: RESERVATION_TIMEZONE,
+			},
+		);
+		if (!error && data) {
+			setOccupancyRows(data as OccupancyRow[]);
+		}
+	}, [id]);
+
 	const fetchReservations = useCallback(async () => {
 		if (!id || !userId) {
 			setReservations([]);
@@ -389,7 +673,7 @@ export default function StudySpotDetailScreen() {
 		const { data, error } = await supabase
 			.from("study_spot_reservations")
 			.select(
-				"id, study_spot_id, user_id, starts_at, ends_at, status, created_at, cancelled_at",
+				"id, study_spot_id, study_table_id, user_id, starts_at, ends_at, status, created_at, cancelled_at",
 			)
 			.eq("study_spot_id", id)
 			.eq("user_id", userId)
@@ -402,14 +686,47 @@ export default function StudySpotDetailScreen() {
 		if (!id) return;
 		let active = true;
 		void fetchSpot({ isInitial: true, isCancelled: () => !active });
+		void fetchTables();
+		void fetchOccupancy();
 		return () => {
 			active = false;
 		};
-	}, [id, fetchSpot]);
+	}, [id, fetchSpot, fetchTables, fetchOccupancy]);
 
 	useEffect(() => {
 		void fetchReservations();
 	}, [fetchReservations]);
+
+	useFocusEffect(
+		useCallback(() => {
+			if (!id) return;
+			void fetchTables();
+			void fetchOccupancy();
+			void fetchReservations();
+		}, [id, fetchOccupancy, fetchReservations, fetchTables]),
+	);
+
+	const occupiedTableIds = useMemo(() => {
+		const set = new Set<string>();
+		for (const row of occupancyRows) {
+			const startMs = new Date(row.starts_at).getTime();
+			const endMs = new Date(row.ends_at).getTime();
+			if (startMs <= nowTick && nowTick < endMs) {
+				set.add(row.table_id);
+			}
+		}
+		return set;
+	}, [occupancyRows, nowTick]);
+
+	const hasAnyPower = useMemo(
+		() => tables.some((t) => Boolean(t.has_power)),
+		[tables],
+	);
+
+	const hasAnyQuietZone = useMemo(
+		() => tables.some((t) => Boolean(t.is_quiet_zone)),
+		[tables],
+	);
 
 	const handleRefresh = useCallback(async () => {
 		if (!id) return;
@@ -418,11 +735,16 @@ export default function StudySpotDetailScreen() {
 		);
 		setRefreshing(true);
 		try {
-			await Promise.all([fetchSpot(), fetchReservations()]);
+			await Promise.all([
+				fetchSpot(),
+				fetchTables(),
+				fetchOccupancy(),
+				fetchReservations(),
+			]);
 		} finally {
 			setRefreshing(false);
 		}
-	}, [id, fetchSpot, fetchReservations]);
+	}, [id, fetchSpot, fetchTables, fetchOccupancy, fetchReservations]);
 
 	const handleToggleFavorite = useCallback(async () => {
 		if (!id || togglingFavorite) return;
@@ -472,8 +794,7 @@ export default function StudySpotDetailScreen() {
 								await cancelReservationNotifications(reservation.id).catch(
 									() => {},
 								);
-								await fetchReservations();
-								setRefreshToken((n) => n + 1);
+								await Promise.all([fetchReservations(), fetchOccupancy()]);
 							} finally {
 								setCancellingId(null);
 							}
@@ -482,12 +803,52 @@ export default function StudySpotDetailScreen() {
 				],
 			);
 		},
-		[fetchReservations],
+		[fetchOccupancy, fetchReservations],
+	);
+
+	const openBookingModal = useCallback(
+		(tableId?: string | null) => {
+			if (!userId) {
+				Alert.alert("Inloggen vereist", "Log in om een tafel te reserveren.");
+				return;
+			}
+			if (!id || !spot) return;
+			router.push({
+				pathname: "/study-spot/modal",
+				params: {
+					spotId: id,
+					spotName: spot.name,
+					...(tableId ? { tableId } : {}),
+					...(spot.opening_hours
+						? { openingHoursJson: JSON.stringify(spot.opening_hours) }
+						: {}),
+				},
+			});
+		},
+		[id, router, spot, userId],
+	);
+
+	const handleSelectTable = useCallback(
+		(table: StudyTable) => {
+			if (occupiedTableIds.has(table.id)) return;
+			openBookingModal(table.id);
+		},
+		[occupiedTableIds, openBookingModal],
 	);
 
 	const confirmedReservations = useMemo(
 		() => reservations.filter((r) => r.status === "confirmed"),
 		[reservations],
+	);
+
+	const sortedFloors = useMemo(() => {
+		const s = new Set(tables.map((t) => t.floor));
+		return Array.from(s).sort((a, b) => a - b);
+	}, [tables]);
+
+	const floorsSummary = useMemo(
+		() => formatFloorsSummary(sortedFloors),
+		[sortedFloors],
 	);
 
 	return (
@@ -503,8 +864,29 @@ export default function StudySpotDetailScreen() {
 						headerTintColor: theme.text,
 						headerTitleStyle: { color: theme.text, fontWeight: "600" },
 						title: spot?.name ?? "Studieplek",
-						headerBackTitle: "Terug",
-						headerBackButtonDisplayMode: "minimal",
+						headerLeft: ({ canGoBack, tintColor }) => (
+							<Pressable
+								onPress={() => {
+									if (canGoBack || router.canGoBack()) {
+										router.back();
+									} else {
+										router.replace("/");
+									}
+								}}
+								hitSlop={10}
+								accessibilityRole="button"
+								accessibilityLabel="Terug"
+								style={({ pressed }) => [
+									styles.headerButton,
+									pressed && { opacity: 0.7 },
+								]}
+							>
+								<Ionicons
+									name={Platform.OS === "ios" ? "chevron-back" : "arrow-back"}
+									size={24}
+								/>
+							</Pressable>
+						),
 						headerRight: () => (
 							<Pressable
 								onPress={handleToggleFavorite}
@@ -586,7 +968,7 @@ export default function StudySpotDetailScreen() {
 							theme={theme}
 							icon="people-outline"
 							label="Capaciteit"
-							value={`${spot.total_seats} plaatsen`}
+							value={`${spot.total_seats} plaatsen${floorsSummary ? ` · ${floorsSummary}` : ""}`}
 						/>
 						{spot.address ? (
 							<DetailRow
@@ -615,13 +997,17 @@ export default function StudySpotDetailScreen() {
 							</>
 						) : null}
 
+						<SectionTitle title="Tafels" theme={theme} />
+						<FloorsAndTablesSection
+							tables={tables}
+							occupiedTableIds={occupiedTableIds}
+							loading={loadingTables}
+							theme={theme}
+							onSelectTable={handleSelectTable}
+						/>
+
 						<SectionTitle title="Voorzieningen" theme={theme} />
 						<View style={styles.pills}>
-							<AmenityPill
-								label="Stroom"
-								active={spot.has_power}
-								theme={theme}
-							/>
 							<AmenityPill label="Wifi" active={spot.has_wifi} theme={theme} />
 							<AmenityPill
 								label="Koffie"
@@ -629,8 +1015,19 @@ export default function StudySpotDetailScreen() {
 								theme={theme}
 							/>
 							<AmenityPill
+								label="Water"
+								active={spot.has_water}
+								theme={theme}
+							/>
+							<AmenityPill
+								label="Ontspanningsruimte"
+								active={spot.has_relax_room}
+								theme={theme}
+							/>
+							<AmenityPill label="Stroom" active={hasAnyPower} theme={theme} />
+							<AmenityPill
 								label="Stiltezone"
-								active={spot.is_quiet_zone}
+								active={hasAnyQuietZone}
 								theme={theme}
 							/>
 						</View>
@@ -661,16 +1058,7 @@ export default function StudySpotDetailScreen() {
 				>
 					<View style={styles.floatingInner}>
 						<Pressable
-							onPress={() => {
-								if (!userId) {
-									Alert.alert(
-										"Inloggen vereist",
-										"Log in om een studieplek te reserveren.",
-									);
-									return;
-								}
-								setBookingOpen(true);
-							}}
+							onPress={() => openBookingModal(null)}
 							style={({ pressed }) => [
 								styles.floatingButton,
 								{ backgroundColor: theme.primary },
@@ -682,21 +1070,6 @@ export default function StudySpotDetailScreen() {
 						</Pressable>
 					</View>
 				</View>
-			) : null}
-
-			{id && spot ? (
-				<BookingModal
-					visible={bookingOpen}
-					spotId={id}
-					spotName={spot.name}
-					openingHours={spot.opening_hours}
-					refreshToken={refreshToken}
-					onClose={() => setBookingOpen(false)}
-					onReserved={async () => {
-						await fetchReservations();
-						setRefreshToken((n) => n + 1);
-					}}
-				/>
 			) : null}
 		</View>
 	);
@@ -813,6 +1186,76 @@ const styles = StyleSheet.create({
 		borderRadius: 999,
 	},
 	pillText: { fontSize: 14, fontWeight: "500" },
+	floorsBlock: {
+		gap: Spacing.two,
+		paddingHorizontal: 12,
+	},
+	floorChipsRow: {
+		gap: 8,
+		paddingRight: 4,
+	},
+	floorChip: {
+		paddingHorizontal: 12,
+		paddingVertical: 7,
+		borderRadius: 999,
+	},
+	floorChipText: {
+		fontSize: 13,
+		fontWeight: "600",
+	},
+	tablesGrid: {
+		flexDirection: "row",
+		flexWrap: "wrap",
+		gap: 8,
+	},
+	tableCard: {
+		width: "48.8%",
+		minWidth: 148,
+		flexGrow: 1,
+		padding: 10,
+		borderRadius: Radius.base,
+		gap: 8,
+	},
+	tableCardDisabled: {
+		opacity: 0.48,
+	},
+	tableHeader: {
+		flexDirection: "row",
+		justifyContent: "space-between",
+		alignItems: "baseline",
+	},
+	tableTitle: {
+		fontSize: 15,
+		fontWeight: "600",
+	},
+	tableFloor: {
+		fontSize: 12,
+	},
+	tableBadges: {
+		flexDirection: "row",
+		flexWrap: "wrap",
+		gap: 4,
+	},
+	miniBadge: {
+		flexDirection: "row",
+		alignItems: "center",
+		gap: 3,
+		paddingHorizontal: 6,
+		paddingVertical: 3,
+		borderRadius: 999,
+	},
+	miniBadgeText: {
+		fontSize: 11,
+		fontWeight: "500",
+	},
+	tablesLoading: {
+		paddingVertical: 12,
+		alignItems: "center",
+	},
+	emptyTablesText: {
+		paddingHorizontal: 12,
+		fontSize: 14,
+	},
 	floatingBar: {
 		position: "absolute",
 		left: 0,

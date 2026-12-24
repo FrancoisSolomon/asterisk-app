@@ -38,6 +38,17 @@ const SPOT_ZOOM_DELTA = 0.0045;
 const FLY_DURATION_MS = 650;
 const ACTIVE_PIN_VERTICAL_OFFSET_RATIO = 0.14;
 
+type MapStudySpot = StudySpot & {
+	has_power: boolean;
+	is_quiet_zone: boolean;
+};
+
+type TableFacilityRow = {
+	study_spot_id: string;
+	has_power: boolean;
+	is_quiet_zone: boolean;
+};
+
 function distanceKm(a: LatLng, b: LatLng): number {
 	const toRad = (deg: number) => (deg * Math.PI) / 180;
 	const earthRadiusKm = 6371;
@@ -68,7 +79,7 @@ function regionWithActivePinAboveCenter(
 
 function regionCenteredOnUser(
 	userCoord: LatLng,
-	nearbySpots: StudySpot[],
+	nearbySpots: MapStudySpot[],
 ): Region {
 	const latRad = (userCoord.latitude * Math.PI) / 180;
 	const cosLat = Math.max(Math.cos(latRad), 0.1);
@@ -80,6 +91,7 @@ function regionCenteredOnUser(
 	let maxLonOffset = radiusLonDelta / 2;
 
 	for (const spot of nearbySpots) {
+		if (spot.latitude === null || spot.longitude === null) continue;
 		maxLatOffset = Math.max(
 			maxLatOffset,
 			Math.abs(spot.latitude - userCoord.latitude) * 1.25,
@@ -99,9 +111,9 @@ function regionCenteredOnUser(
 }
 
 type SpotMarkerProps = {
-	spot: StudySpot;
+	spot: MapStudySpot & { latitude: number; longitude: number };
 	isActive: boolean;
-	onSelect: (spot: StudySpot) => void;
+	onSelect: (spot: MapStudySpot) => void;
 };
 
 const SpotMarker = memo(function SpotMarker({
@@ -154,7 +166,7 @@ export default function MapScreen() {
 
 	const [initialRegion, setInitialRegion] = useState<Region | null>(null);
 	const [mapReady, setMapReady] = useState(false);
-	const [spots, setSpots] = useState<StudySpot[]>([]);
+	const [spots, setSpots] = useState<MapStudySpot[]>([]);
 	const [locationGranted, setLocationGranted] = useState<boolean | null>(null);
 	const [userLocation, setUserLocation] = useState<LatLng | null>(null);
 	const [activeModalSpotId, setActiveModalSpotId] = useState<string | null>(
@@ -223,24 +235,57 @@ export default function MapScreen() {
 		};
 	}, []);
 
-	const loadSpots = useCallback(async (): Promise<StudySpot[]> => {
-		const { data, error } = await supabase
-			.from("study_spots")
-			.select(
-				"id, name, building, floor_or_area, address, city, description, has_power, has_wifi, has_coffee, is_quiet_zone, opening_hours, total_seats, latitude, longitude",
-			)
-			.not("latitude", "is", null)
-			.not("longitude", "is", null);
+	const loadSpots = useCallback(async (): Promise<MapStudySpot[]> => {
+		const [spotsRes, tablesRes] = await Promise.all([
+			supabase
+				.from("study_spots")
+				.select(
+					"id, name, building, floor_or_area, address, city, description, has_wifi, has_coffee, has_water, has_relax_room, opening_hours, total_seats, latitude, longitude",
+				)
+				.not("latitude", "is", null)
+				.not("longitude", "is", null),
+			supabase
+				.from("study_tables")
+				.select("study_spot_id, has_power, is_quiet_zone")
+				.eq("is_active", true),
+		]);
 
-		if (error) {
+		if (spotsRes.error) {
 			setSpots([]);
 			return [];
 		}
 
-		const validSpots = (data ?? []).filter(
-			(row): row is StudySpot =>
-				typeof row.latitude === "number" && typeof row.longitude === "number",
-		);
+		const facilityMap = new Map<
+			string,
+			{ hasPower: boolean; isQuietZone: boolean }
+		>();
+		if (!tablesRes.error && tablesRes.data) {
+			for (const row of tablesRes.data as TableFacilityRow[]) {
+				const current = facilityMap.get(row.study_spot_id) ?? {
+					hasPower: false,
+					isQuietZone: false,
+				};
+				facilityMap.set(row.study_spot_id, {
+					hasPower: current.hasPower || Boolean(row.has_power),
+					isQuietZone: current.isQuietZone || Boolean(row.is_quiet_zone),
+				});
+			}
+		}
+
+		const validSpots: MapStudySpot[] = (spotsRes.data ?? [])
+			.filter(
+				(row): row is StudySpot & { latitude: number; longitude: number } =>
+					typeof row.latitude === "number" && typeof row.longitude === "number",
+			)
+			.map((row) => {
+				const facilities = facilityMap.get(row.id);
+				return {
+					...row,
+					has_power: facilities?.hasPower ?? false,
+					is_quiet_zone: facilities?.isQuietZone ?? false,
+				};
+			});
+
 		setSpots(validSpots);
 		return validSpots;
 	}, []);
@@ -273,10 +318,17 @@ export default function MapScreen() {
 
 			try {
 				const loadedSpots = await loadSpots();
-				const allSpotCoords: LatLng[] = loadedSpots.map((spot) => ({
-					latitude: spot.latitude,
-					longitude: spot.longitude,
-				}));
+				const allSpotCoords: LatLng[] = loadedSpots
+					.filter(
+						(
+							spot,
+						): spot is MapStudySpot & { latitude: number; longitude: number } =>
+							spot.latitude !== null && spot.longitude !== null,
+					)
+					.map((spot) => ({
+						latitude: spot.latitude,
+						longitude: spot.longitude,
+					}));
 
 				const { status } = await Location.requestForegroundPermissionsAsync();
 
@@ -317,6 +369,8 @@ export default function MapScreen() {
 
 				const nearbySpots = loadedSpots.filter(
 					(spot) =>
+						spot.latitude !== null &&
+						spot.longitude !== null &&
 						distanceKm(userCoord, {
 							latitude: spot.latitude,
 							longitude: spot.longitude,
@@ -333,20 +387,36 @@ export default function MapScreen() {
 						nearbySpots.length > 0
 							? [
 									userCoord,
-									...nearbySpots.map((spot) => ({
-										latitude: spot.latitude,
-										longitude: spot.longitude,
-									})),
+									...nearbySpots
+										.filter(
+											(
+												spot,
+											): spot is MapStudySpot & {
+												latitude: number;
+												longitude: number;
+											} => spot.latitude !== null && spot.longitude !== null,
+										)
+										.map((spot) => ({
+											latitude: spot.latitude,
+											longitude: spot.longitude,
+										})),
 								]
 							: [userCoord];
 					scheduleFitCoords(coordsToFit, false);
 				}
 			} catch {
 				const loadedSpots = await loadSpots();
-				const allSpotCoords: LatLng[] = loadedSpots.map((spot) => ({
-					latitude: spot.latitude,
-					longitude: spot.longitude,
-				}));
+				const allSpotCoords: LatLng[] = loadedSpots
+					.filter(
+						(
+							spot,
+						): spot is MapStudySpot & { latitude: number; longitude: number } =>
+							spot.latitude !== null && spot.longitude !== null,
+					)
+					.map((spot) => ({
+						latitude: spot.latitude,
+						longitude: spot.longitude,
+					}));
 
 				setLocationGranted(false);
 				setUserLocation(null);
@@ -417,7 +487,8 @@ export default function MapScreen() {
 	}, [locationGranted, promptOpenSettings, syncLocationAndSpots]);
 
 	const handleSelectSpot = useCallback(
-		(spot: StudySpot) => {
+		(spot: MapStudySpot) => {
+			if (spot.latitude === null || spot.longitude === null) return;
 			setSelectedSpot(spot);
 			setActiveModalSpotId(spot.id);
 			flyToSpot({ latitude: spot.latitude, longitude: spot.longitude });
@@ -427,6 +498,7 @@ export default function MapScreen() {
 
 	const handleCarouselSelectSpot = useCallback(
 		(spot: StudySpot) => {
+			if (spot.latitude === null || spot.longitude === null) return;
 			setSelectedSpot(spot);
 			setActiveModalSpotId(spot.id);
 			flyToSpot({ latitude: spot.latitude, longitude: spot.longitude });
@@ -471,6 +543,11 @@ export default function MapScreen() {
 		);
 	}
 
+	const markerSpots = spots.filter(
+		(spot): spot is MapStudySpot & { latitude: number; longitude: number } =>
+			spot.latitude !== null && spot.longitude !== null,
+	);
+
 	return (
 		<View style={styles.container}>
 			<MapView
@@ -484,9 +561,9 @@ export default function MapScreen() {
 				moveOnMarkerPress={false}
 				onMapReady={() => {
 					setMapReady(true);
-					if (locationGranted === false && spots.length > 0) {
+					if (locationGranted === false && markerSpots.length > 0) {
 						scheduleFitCoords(
-							spots.map((s) => ({
+							markerSpots.map((s) => ({
 								latitude: s.latitude,
 								longitude: s.longitude,
 							})),
@@ -496,7 +573,7 @@ export default function MapScreen() {
 				}}
 			>
 				{mapReady &&
-					spots.map((spot) => (
+					markerSpots.map((spot) => (
 						<SpotMarker
 							key={spot.id}
 							spot={spot}

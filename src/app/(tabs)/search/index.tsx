@@ -23,13 +23,26 @@ import { supabase } from "@/lib/supabase";
 import type { StudySpot } from "@/types/study-spot";
 
 const SELECT_FIELDS =
-	"id, name, building, floor_or_area, address, city, description, has_power, has_wifi, has_coffee, is_quiet_zone, opening_hours, total_seats, latitude, longitude";
+	"id, name, building, floor_or_area, address, city, description, has_wifi, has_coffee, has_water, has_relax_room, opening_hours, total_seats, latitude, longitude";
+
+type TableFacilityRow = {
+	study_spot_id: string;
+	has_power: boolean;
+	is_quiet_zone: boolean;
+};
+
+type EnrichedStudySpot = StudySpot & {
+	has_power: boolean;
+	is_quiet_zone: boolean;
+};
 
 type FilterKey =
 	| "open_now"
-	| "has_power"
 	| "has_wifi"
 	| "has_coffee"
+	| "has_water"
+	| "has_relax_room"
+	| "has_power"
 	| "is_quiet_zone";
 
 type DayHours = {
@@ -47,9 +60,11 @@ const FILTER_OPTIONS: {
 	icon: keyof typeof Ionicons.glyphMap;
 }[] = [
 	{ key: "open_now", label: "Nu open", icon: "time-outline" },
-	{ key: "has_power", label: "Stroom", icon: "flash-outline" },
 	{ key: "has_wifi", label: "Wifi", icon: "wifi-outline" },
 	{ key: "has_coffee", label: "Koffie", icon: "cafe-outline" },
+	{ key: "has_water", label: "Water", icon: "water-outline" },
+	{ key: "has_relax_room", label: "Ontspanning", icon: "leaf-outline" },
+	{ key: "has_power", label: "Stroom", icon: "flash-outline" },
 	{ key: "is_quiet_zone", label: "Stiltezone", icon: "volume-mute-outline" },
 ];
 
@@ -73,7 +88,7 @@ const DAY_LABELS: Record<DayKey, string> = {
 	sun: "Zo",
 };
 
-function isSpotOpenNow(spot: StudySpot): boolean {
+function isSpotOpenNow(spot: EnrichedStudySpot): boolean {
 	const hours = spot.opening_hours as OpeningHours | null | undefined;
 	if (!hours) return false;
 
@@ -124,17 +139,19 @@ function StudySpotCard({
 	theme,
 	onOpen,
 }: {
-	spot: StudySpot;
+	spot: EnrichedStudySpot;
 	theme: ReturnType<typeof useTheme>;
-	onOpen: (spot: StudySpot) => void;
+	onOpen: (spot: EnrichedStudySpot) => void;
 }) {
 	const openNow = isSpotOpenNow(spot);
 	const openingLabel = formatOpeningHours(spot.opening_hours, openNow);
 
 	const activeAmenities = [
-		spot.has_power ? "Stroom" : null,
 		spot.has_wifi ? "Wifi" : null,
 		spot.has_coffee ? "Koffie" : null,
+		spot.has_water ? "Water" : null,
+		spot.has_relax_room ? "Ontspanningsruimte" : null,
+		spot.has_power ? "Stroom" : null,
 		spot.is_quiet_zone ? "Stiltezone" : null,
 	].filter(Boolean) as string[];
 
@@ -253,7 +270,7 @@ export default function StudySpotsSearchScreen() {
 	const insets = useSafeAreaInsets();
 	const theme = useTheme();
 
-	const [spots, setSpots] = useState<StudySpot[]>([]);
+	const [spots, setSpots] = useState<EnrichedStudySpot[]>([]);
 	const [query, setQuery] = useState("");
 	const [activeFilters, setActiveFilters] = useState<FilterKey[]>([]);
 	const [loading, setLoading] = useState(true);
@@ -270,15 +287,49 @@ export default function StudySpotsSearchScreen() {
 			setLoading(true);
 		}
 
-		const { data, error } = await supabase
-			.from("study_spots")
-			.select(SELECT_FIELDS)
-			.order("name", { ascending: true });
+		const [spotsRes, tablesRes] = await Promise.all([
+			supabase
+				.from("study_spots")
+				.select(SELECT_FIELDS)
+				.order("name", { ascending: true }),
+			supabase
+				.from("study_tables")
+				.select("study_spot_id, has_power, is_quiet_zone")
+				.eq("is_active", true),
+		]);
 
-		if (error) {
-			setErrorMsg(error.message);
+		if (spotsRes.error) {
+			setErrorMsg(spotsRes.error.message);
 		} else {
-			setSpots((data as StudySpot[]) ?? []);
+			const facilityMap = new Map<
+				string,
+				{ hasPower: boolean; isQuietZone: boolean }
+			>();
+			if (!tablesRes.error && tablesRes.data) {
+				for (const row of tablesRes.data as TableFacilityRow[]) {
+					const current = facilityMap.get(row.study_spot_id) ?? {
+						hasPower: false,
+						isQuietZone: false,
+					};
+					facilityMap.set(row.study_spot_id, {
+						hasPower: current.hasPower || Boolean(row.has_power),
+						isQuietZone: current.isQuietZone || Boolean(row.is_quiet_zone),
+					});
+				}
+			}
+
+			const enriched: EnrichedStudySpot[] = (
+				(spotsRes.data as StudySpot[]) ?? []
+			).map((spot) => {
+				const facilities = facilityMap.get(spot.id);
+				return {
+					...spot,
+					has_power: facilities?.hasPower ?? false,
+					is_quiet_zone: facilities?.isQuietZone ?? false,
+				};
+			});
+
+			setSpots(enriched);
 			setErrorMsg(null);
 		}
 
@@ -315,9 +366,11 @@ export default function StudySpotsSearchScreen() {
 					spot.address,
 					spot.city,
 					spot.description ?? "",
-					spot.has_power ? "stroom power" : "",
 					spot.has_wifi ? "wifi" : "",
 					spot.has_coffee ? "koffie coffee" : "",
+					spot.has_water ? "water" : "",
+					spot.has_relax_room ? "ontspanningsruimte ontspanning lounge" : "",
+					spot.has_power ? "stroom power" : "",
 					spot.is_quiet_zone ? "stiltezone stilte quiet" : "",
 				]
 					.join(" ")
@@ -328,9 +381,11 @@ export default function StudySpotsSearchScreen() {
 
 			for (const filter of activeFilters) {
 				if (filter === "open_now" && !isSpotOpenNow(spot)) return false;
-				if (filter === "has_power" && !spot.has_power) return false;
 				if (filter === "has_wifi" && !spot.has_wifi) return false;
 				if (filter === "has_coffee" && !spot.has_coffee) return false;
+				if (filter === "has_water" && !spot.has_water) return false;
+				if (filter === "has_relax_room" && !spot.has_relax_room) return false;
+				if (filter === "has_power" && !spot.has_power) return false;
 				if (filter === "is_quiet_zone" && !spot.is_quiet_zone) return false;
 			}
 
@@ -354,7 +409,7 @@ export default function StudySpotsSearchScreen() {
 	);
 
 	const handleOpenSpot = useCallback(
-		(spot: StudySpot) => {
+		(spot: EnrichedStudySpot) => {
 			void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(
 				() => undefined,
 			);
@@ -365,7 +420,7 @@ export default function StudySpotsSearchScreen() {
 	);
 
 	const renderItem = useCallback(
-		({ item }: { item: StudySpot }) => (
+		({ item }: { item: EnrichedStudySpot }) => (
 			<StudySpotCard spot={item} theme={theme} onOpen={handleOpenSpot} />
 		),
 		[handleOpenSpot, theme],

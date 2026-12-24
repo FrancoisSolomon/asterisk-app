@@ -30,14 +30,21 @@ type SpotSummary = {
 	city: string | null;
 };
 
+type TableSummary = {
+	floor: number;
+	table_number: number;
+};
+
 type ReservationWithSpot = {
 	id: string;
 	study_spot_id: string;
+	study_table_id: string | null;
 	starts_at: string;
 	ends_at: string;
 	status: "confirmed" | "cancelled";
 	cancelled_at: string | null;
 	study_spots: SpotSummary | SpotSummary[] | null;
+	study_tables: TableSummary | TableSummary[] | null;
 };
 
 function getSpot(
@@ -45,6 +52,17 @@ function getSpot(
 ): SpotSummary | null {
 	if (!studySpots) return null;
 	return Array.isArray(studySpots) ? (studySpots[0] ?? null) : studySpots;
+}
+
+function getTable(
+	studyTables: ReservationWithSpot["study_tables"],
+): TableSummary | null {
+	if (!studyTables) return null;
+	return Array.isArray(studyTables) ? (studyTables[0] ?? null) : studyTables;
+}
+
+function formatFloorLabel(floor: number): string {
+	return floor === 0 ? "Gelijkvloers" : `Verdiep ${floor}`;
 }
 
 export function ReservationsListScreen({
@@ -78,7 +96,7 @@ export function ReservationsListScreen({
 			let query = supabase
 				.from("study_spot_reservations")
 				.select(
-					"id, study_spot_id, starts_at, ends_at, status, cancelled_at, study_spots:study_spot_id (name, building, city)",
+					"id, study_spot_id, study_table_id, starts_at, ends_at, status, cancelled_at, study_spots:study_spot_id (name, building, city), study_tables:study_table_id (floor, table_number)",
 				)
 				.eq("user_id", userId);
 
@@ -125,7 +143,9 @@ export function ReservationsListScreen({
 	const handleCancel = useCallback(
 		(item: ReservationWithSpot) => {
 			const spot = getSpot(item.study_spots);
-			const label = `${spot?.name ?? "Studieplek"} (${formatReservationRange(item.starts_at, item.ends_at)})`;
+			const table = getTable(item.study_tables);
+			const tableLabel = table ? ` · Tafel ${table.table_number}` : "";
+			const label = `${spot?.name ?? "Studieplek"}${tableLabel} (${formatReservationRange(item.starts_at, item.ends_at)})`;
 
 			Alert.alert("Reservatie annuleren", `Wil je ${label} annuleren?`, [
 				{ text: "Behouden", style: "cancel" },
@@ -224,6 +244,14 @@ export function ReservationsListScreen({
 					<View style={styles.list}>
 						{filteredItems.map((item) => {
 							const spot = getSpot(item.study_spots);
+							const table = getTable(item.study_tables);
+							const metaParts = [
+								table
+									? `Tafel ${table.table_number} · ${formatFloorLabel(table.floor)}`
+									: null,
+								spot?.building,
+								spot?.city,
+							].filter(Boolean);
 
 							return (
 								<View
@@ -252,7 +280,7 @@ export function ReservationsListScreen({
 											style={[styles.meta, { color: theme.textSecondary }]}
 											numberOfLines={1}
 										>
-											{[spot?.building, spot?.city].filter(Boolean).join(" · ")}
+											{metaParts.join(" · ")}
 										</Text>
 										<Text style={[styles.time, { color: palette.accent }]}>
 											{formatReservationRange(item.starts_at, item.ends_at)}

@@ -32,12 +32,30 @@ type FavoriteSpotRow = {
 	study_spots: StudySpot | StudySpot[] | null;
 };
 
+type TableFacilityRow = {
+	study_spot_id: string;
+	has_power: boolean;
+	is_quiet_zone: boolean;
+};
+
+type EnrichedStudySpot = StudySpot & {
+	has_power: boolean;
+	is_quiet_zone: boolean;
+};
+
 type FavoriteSpotItem = {
-	spot: StudySpot;
+	spot: EnrichedStudySpot;
 	favoritedAt: string;
 };
 
-type AmenityFilter = "all" | "quiet" | "power" | "wifi" | "coffee";
+type AmenityFilter =
+	| "all"
+	| "quiet"
+	| "power"
+	| "wifi"
+	| "coffee"
+	| "water"
+	| "relax";
 
 type DayHours = {
 	open?: string | null;
@@ -58,6 +76,8 @@ const FILTER_OPTIONS: {
 	{ key: "power", label: "Stroom", icon: "flash-outline" },
 	{ key: "wifi", label: "Wifi", icon: "wifi-outline" },
 	{ key: "coffee", label: "Koffie", icon: "cafe-outline" },
+	{ key: "water", label: "Water", icon: "water-outline" },
+	{ key: "relax", label: "Ontspanning", icon: "leaf-outline" },
 ];
 
 const DAY_KEYS_BY_GET_DAY: readonly DayKey[] = [
@@ -120,7 +140,7 @@ function FavoriteRowCard({
 }: {
 	item: FavoriteSpotItem;
 	theme: ReturnType<typeof useTheme>;
-	onOpen: (spot: StudySpot) => void;
+	onOpen: (spot: EnrichedStudySpot) => void;
 	onRemove: (spotId: string) => void;
 }) {
 	const heartScale = useRef(new Animated.Value(1)).current;
@@ -158,9 +178,11 @@ function FavoriteRowCard({
 	};
 
 	const activeAmenities = [
-		spot.has_power ? "Stroom" : null,
 		spot.has_wifi ? "Wifi" : null,
 		spot.has_coffee ? "Koffie" : null,
+		spot.has_water ? "Water" : null,
+		spot.has_relax_room ? "Ontspanningsruimte" : null,
+		spot.has_power ? "Stroom" : null,
 		spot.is_quiet_zone ? "Stiltezone" : null,
 	].filter(Boolean) as string[];
 
@@ -352,10 +374,10 @@ export default function FavoritesScreen() {
 						address,
 						city,
 						description,
-						has_power,
 						has_wifi,
 						has_coffee,
-						is_quiet_zone,
+						has_water,
+						has_relax_room,
 						opening_hours,
 						total_seats,
 						latitude,
@@ -375,17 +397,60 @@ export default function FavoritesScreen() {
 			}
 
 			const rows = (data ?? []) as FavoriteSpotRow[];
-			const mapped: FavoriteSpotItem[] = [];
+			const baseSpots: { spot: StudySpot; favoritedAt: string }[] = [];
 
 			for (const row of rows) {
 				const spot = normalizeSpot(row.study_spots);
 				if (spot) {
-					mapped.push({
+					baseSpots.push({
 						spot,
 						favoritedAt: row.created_at,
 					});
 				}
 			}
+
+			const spotIds = baseSpots.map((entry) => entry.spot.id);
+			const facilityMap = new Map<
+				string,
+				{ hasPower: boolean; isQuietZone: boolean }
+			>();
+
+			if (spotIds.length > 0) {
+				const { data: tableRows, error: tableError } = await supabase
+					.from("study_tables")
+					.select("study_spot_id, has_power, is_quiet_zone")
+					.in("study_spot_id", spotIds)
+					.eq("is_active", true);
+
+				if (isCancelled?.()) return;
+
+				if (!tableError && tableRows) {
+					for (const tRow of tableRows as TableFacilityRow[]) {
+						const current = facilityMap.get(tRow.study_spot_id) ?? {
+							hasPower: false,
+							isQuietZone: false,
+						};
+						facilityMap.set(tRow.study_spot_id, {
+							hasPower: current.hasPower || Boolean(tRow.has_power),
+							isQuietZone: current.isQuietZone || Boolean(tRow.is_quiet_zone),
+						});
+					}
+				}
+			}
+
+			const mapped: FavoriteSpotItem[] = baseSpots.map(
+				({ spot, favoritedAt }) => {
+					const facilities = facilityMap.get(spot.id);
+					return {
+						spot: {
+							...spot,
+							has_power: facilities?.hasPower ?? false,
+							is_quiet_zone: facilities?.isQuietZone ?? false,
+						},
+						favoritedAt,
+					};
+				},
+			);
 
 			setItems(mapped);
 			setErrorMsg(null);
@@ -424,7 +489,7 @@ export default function FavoritesScreen() {
 		}
 	}, [fetchFavorites]);
 
-	const handleOpenSpot = useCallback((spot: StudySpot) => {
+	const handleOpenSpot = useCallback((spot: EnrichedStudySpot) => {
 		setSelectedSpot(spot);
 		router.push({
 			pathname: "/study-spot/[id]",
@@ -463,6 +528,8 @@ export default function FavoritesScreen() {
 			if (activeFilter === "power" && !spot.has_power) return false;
 			if (activeFilter === "wifi" && !spot.has_wifi) return false;
 			if (activeFilter === "coffee" && !spot.has_coffee) return false;
+			if (activeFilter === "water" && !spot.has_water) return false;
+			if (activeFilter === "relax" && !spot.has_relax_room) return false;
 
 			if (!q) return true;
 			return (
