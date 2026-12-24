@@ -118,9 +118,15 @@ export default function StudySpotBookingModalScreen() {
 		return cachedSpot?.id === spotId ? cachedSpot.opening_hours : null;
 	}, [cachedSpot, params.openingHoursJson, spotId]);
 
+	const [nowTick, setNowTick] = useState(() => Date.now());
 	const [tables, setTables] = useState<StudyTable[]>([]);
 	const [tableWindows, setTableWindows] = useState<FreeTableWindow[]>([]);
 	const [busyRows, setBusyRows] = useState<BusySlotRow[]>([]);
+
+	useEffect(() => {
+		const timer = setInterval(() => setNowTick(Date.now()), 30_000);
+		return () => clearInterval(timer);
+	}, []);
 
 	useEffect(() => {
 		if (!spotId) return;
@@ -196,9 +202,8 @@ export default function StudySpotBookingModalScreen() {
 	);
 
 	const minBookable = useMemo(
-		() => getMinBookableDateAndMinutes(new Date(), RESERVATION_TIMEZONE),
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-		[selectedDateIso],
+		() => getMinBookableDateAndMinutes(new Date(nowTick), RESERVATION_TIMEZONE),
+		[nowTick],
 	);
 
 	const isBeforeTodayInTz = selectedDateIso < minBookable.dateIso;
@@ -209,25 +214,76 @@ export default function StudySpotBookingModalScreen() {
 		[dayHours.open, dayHours.close],
 	);
 
-	const isStartDisabled = useCallback(
-		(t: string) => {
-			if (isBeforeTodayInTz) return true;
-			if (isSameDayAsMin && timeToMinutes(t) < minBookable.minutes) return true;
-			return false;
-		},
-		[isBeforeTodayInTz, isSameDayAsMin, minBookable.minutes],
-	);
+	const visibleStartOptions = useMemo(() => {
+		if (isBeforeTodayInTz) return [];
+		const candidates = timeOptions.slice(0, -1);
+		if (!isSameDayAsMin) return candidates;
+		return candidates.filter((t) => timeToMinutes(t) >= minBookable.minutes);
+	}, [isBeforeTodayInTz, isSameDayAsMin, minBookable.minutes, timeOptions]);
 
-	const isEndDisabled = useCallback(
-		(t: string) => {
-			if (isBeforeTodayInTz) return true;
+	const visibleEndOptions = useMemo(() => {
+		if (isBeforeTodayInTz) return [];
+		const candidates = timeOptions.slice(1);
+		const fromMins = fromTime ? timeToMinutes(fromTime) : null;
+		return candidates.filter((t) => {
 			const mins = timeToMinutes(t);
-			if (isSameDayAsMin && mins <= minBookable.minutes) return true;
-			if (fromTime && mins <= timeToMinutes(fromTime)) return true;
-			return false;
-		},
-		[fromTime, isBeforeTodayInTz, isSameDayAsMin, minBookable.minutes],
-	);
+			if (isSameDayAsMin && mins <= minBookable.minutes) return false;
+			if (fromMins !== null && mins <= fromMins) return false;
+			return true;
+		});
+	}, [
+		fromTime,
+		isBeforeTodayInTz,
+		isSameDayAsMin,
+		minBookable.minutes,
+		timeOptions,
+	]);
+
+	useEffect(() => {
+		if (
+			dayHours.closed ||
+			!dayHours.open ||
+			!dayHours.close ||
+			visibleStartOptions.length === 0
+		) {
+			setFromTime(null);
+			setToTime(null);
+			setTableWindows([]);
+			setBusyRows([]);
+			setSelectedKeys([]);
+			return;
+		}
+
+		const firstValidFrom = visibleStartOptions[0];
+		const nextFrom =
+			fromTime && visibleStartOptions.includes(fromTime)
+				? fromTime
+				: firstValidFrom;
+
+		if (nextFrom !== fromTime) {
+			setFromTime(nextFrom);
+			setSelectedKeys([]);
+		}
+
+		const validEndsForFrom = timeOptions
+			.slice(1)
+			.filter((t) => timeToMinutes(t) > timeToMinutes(nextFrom));
+		if (validEndsForFrom.length === 0) {
+			setToTime(null);
+			return;
+		}
+		if (!toTime || !validEndsForFrom.includes(toTime)) {
+			setToTime(dayHours.close);
+		}
+	}, [
+		dayHours.closed,
+		dayHours.close,
+		dayHours.open,
+		fromTime,
+		timeOptions,
+		toTime,
+		visibleStartOptions,
+	]);
 
 	const fetchOccupancyAndWindows = useCallback(async () => {
 		if (!spotId) return;
@@ -280,15 +336,14 @@ export default function StudySpotBookingModalScreen() {
 			return;
 		}
 
-		const nowMs = Date.now();
+		const currentNowMs = Date.now();
 		const valid = ((freeRes.data ?? []) as FreeTableWindow[]).filter(
 			(r) =>
 				!r.is_closed &&
 				r.table_id &&
 				r.window_start &&
 				r.window_end &&
-				new Date(r.window_start).getTime() >= nowMs &&
-				new Date(r.window_end).getTime() > nowMs,
+				new Date(r.window_end).getTime() > currentNowMs,
 		);
 		setTableWindows(valid);
 
@@ -307,49 +362,6 @@ export default function StudySpotBookingModalScreen() {
 		selectedDateIso,
 		spotId,
 		toTime,
-	]);
-
-	useEffect(() => {
-		if (
-			dayHours.closed ||
-			!dayHours.open ||
-			!dayHours.close ||
-			isBeforeTodayInTz
-		) {
-			setFromTime(null);
-			setToTime(null);
-			setTableWindows([]);
-			setBusyRows([]);
-			setSelectedKeys([]);
-			return;
-		}
-
-		const firstValidFrom =
-			timeOptions.slice(0, -1).find((t) => !isStartDisabled(t)) ?? null;
-
-		if (
-			!firstValidFrom ||
-			timeToMinutes(dayHours.close) <= timeToMinutes(firstValidFrom)
-		) {
-			setFromTime(null);
-			setToTime(null);
-			setTableWindows([]);
-			setBusyRows([]);
-			setSelectedKeys([]);
-			return;
-		}
-
-		setFromTime(firstValidFrom);
-		setToTime(dayHours.close);
-		setSelectedKeys([]);
-	}, [
-		selectedDateIso,
-		dayHours.closed,
-		dayHours.open,
-		dayHours.close,
-		isBeforeTodayInTz,
-		timeOptions,
-		isStartDisabled,
 	]);
 
 	useEffect(() => {
@@ -386,6 +398,7 @@ export default function StudySpotBookingModalScreen() {
 		>();
 
 		for (const row of tableWindows) {
+			if (new Date(row.window_end).getTime() <= nowTick) continue;
 			const existing = freeMap.get(row.table_id);
 			const win = { startsAt: row.window_start, endsAt: row.window_end };
 			if (existing) {
@@ -413,7 +426,9 @@ export default function StudySpotBookingModalScreen() {
 		return candidates
 			.map((t) => {
 				const free = freeMap.get(t.id);
-				const tableBusy = busyRows.filter((b) => b.table_id === t.id);
+				const tableBusy = busyRows.filter(
+					(b) => b.table_id === t.id && new Date(b.ends_at).getTime() > nowTick,
+				);
 				const overlapsRequestedRange =
 					reqStartMs !== null && reqEndMs !== null
 						? tableBusy.some((b) =>
@@ -443,13 +458,14 @@ export default function StudySpotBookingModalScreen() {
 			.sort((a, b) => a.tableNumber - b.tableNumber);
 	}, [
 		busyRows,
-		tables,
 		floorFilter,
+		nowTick,
 		reqEndMs,
 		reqStartMs,
 		requirePower,
 		requireQuiet,
 		tableWindows,
+		tables,
 	]);
 
 	const selectedTable = useMemo(() => {
@@ -463,6 +479,7 @@ export default function StudySpotBookingModalScreen() {
 		const list: { startsAt: string; endsAt: string; reserved: boolean }[] = [];
 
 		for (const w of selectedTable.windows) {
+			if (new Date(w.endsAt).getTime() <= nowTick) continue;
 			const k = `free-${w.startsAt}-${w.endsAt}`;
 			if (!seen.has(k)) {
 				seen.add(k);
@@ -474,6 +491,7 @@ export default function StudySpotBookingModalScreen() {
 			for (const b of selectedTable.busyWindows) {
 				const bStart = new Date(b.starts_at).getTime();
 				const bEnd = new Date(b.ends_at).getTime();
+				if (bEnd <= nowTick) continue;
 				if (rangesOverlap(reqStartMs, reqEndMs, bStart, bEnd)) {
 					const k = `busy-${b.starts_at}-${b.ends_at}`;
 					if (!seen.has(k)) {
@@ -491,7 +509,7 @@ export default function StudySpotBookingModalScreen() {
 		return list.sort(
 			(a, b) => new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime(),
 		);
-	}, [reqEndMs, reqStartMs, selectedTable]);
+	}, [nowTick, reqEndMs, reqStartMs, selectedTable]);
 
 	const toggleSlot = useCallback(
 		(tableId: string, startsAt: string, endsAt: string) => {
@@ -677,13 +695,11 @@ export default function StudySpotBookingModalScreen() {
 							showsHorizontalScrollIndicator={false}
 							contentContainerStyle={styles.timeRow}
 						>
-							{timeOptions.slice(0, -1).map((t) => {
-								const disabled = isStartDisabled(t);
-								const active = !disabled && fromTime === t;
+							{visibleStartOptions.map((t) => {
+								const active = fromTime === t;
 								return (
 									<Pressable
 										key={`from-${t}`}
-										disabled={disabled}
 										onPress={() => {
 											setFromTime(t);
 											setSelectedKeys([]);
@@ -706,7 +722,6 @@ export default function StudySpotBookingModalScreen() {
 												backgroundColor: active
 													? theme.primary
 													: theme.backgroundElement,
-												opacity: disabled ? 0.35 : 1,
 											},
 										]}
 									>
@@ -731,13 +746,11 @@ export default function StudySpotBookingModalScreen() {
 							showsHorizontalScrollIndicator={false}
 							contentContainerStyle={styles.timeRow}
 						>
-							{timeOptions.slice(1).map((t) => {
-								const disabled = isEndDisabled(t);
-								const active = !disabled && toTime === t;
+							{visibleEndOptions.map((t) => {
+								const active = toTime === t;
 								return (
 									<Pressable
 										key={`to-${t}`}
-										disabled={disabled}
 										onPress={() => {
 											setToTime(t);
 											setSelectedKeys([]);
@@ -748,7 +761,6 @@ export default function StudySpotBookingModalScreen() {
 												backgroundColor: active
 													? theme.primary
 													: theme.backgroundElement,
-												opacity: disabled ? 0.35 : 1,
 											},
 										]}
 									>
