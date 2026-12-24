@@ -31,6 +31,24 @@ const DAY_KEYS_BY_JS_DAY: DayKey[] = [
 	"sat",
 ];
 
+function distanceKm(
+	a: { latitude: number; longitude: number },
+	b: { latitude: number; longitude: number },
+): number {
+	const toRad = (deg: number) => (deg * Math.PI) / 180;
+	const earthRadiusKm = 6371;
+	const dLat = toRad(b.latitude - a.latitude);
+	const dLon = toRad(b.longitude - a.longitude);
+	const lat1 = toRad(a.latitude);
+	const lat2 = toRad(b.latitude);
+
+	const h =
+		Math.sin(dLat / 2) ** 2 +
+		Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) ** 2;
+
+	return 2 * earthRadiusKm * Math.asin(Math.sqrt(h));
+}
+
 function formatTodayOpeningHours(
 	openingHours: OpeningHours | null | undefined,
 ): string | null {
@@ -53,6 +71,7 @@ type LoopSpotItem = {
 type SpotsCarouselModalProps = {
 	spots: StudySpot[];
 	activeSpotId: string | null;
+	userLocation?: { latitude: number; longitude: number } | null;
 	onClose: () => void;
 	onSelectSpot: (spot: StudySpot) => void;
 	onOpenDetails: (spot: StudySpot) => void;
@@ -186,6 +205,7 @@ const SpotCard = memo(function SpotCard({
 export const SpotsCarouselModal = memo(function SpotsCarouselModal({
 	spots,
 	activeSpotId,
+	userLocation,
 	onClose,
 	onSelectSpot,
 	onOpenDetails,
@@ -195,33 +215,67 @@ export const SpotsCarouselModal = memo(function SpotsCarouselModal({
 	const insets = useSafeAreaInsets();
 	const listRef = useRef<FlatList<LoopSpotItem> | null>(null);
 	const lastScrolledSpotIdRef = useRef<string | null>(null);
+	const anchorSpotIdRef = useRef<string | null>(null);
 	const isWrappingRef = useRef(false);
 
 	const visible = activeSpotId !== null && spots.length > 0;
 
-	const loopData = useMemo<LoopSpotItem[]>(() => {
+	const orderedSpots = useMemo(() => {
 		if (spots.length === 0) return [];
-		const lastSpot = spots[spots.length - 1];
-		const firstSpot = spots[0];
+
+		if (activeSpotId && !anchorSpotIdRef.current) {
+			anchorSpotIdRef.current = activeSpotId;
+		}
+		if (!activeSpotId) {
+			anchorSpotIdRef.current = null;
+		}
+
+		const anchorSpot =
+			spots.find((s) => s.id === anchorSpotIdRef.current) ??
+			spots.find((s) => s.id === activeSpotId);
+
+		const anchorCoord = anchorSpot
+			? { latitude: anchorSpot.latitude, longitude: anchorSpot.longitude }
+			: (userLocation ?? null);
+
+		if (!anchorCoord) return spots;
+
+		return [...spots].sort(
+			(a, b) =>
+				distanceKm(anchorCoord, {
+					latitude: a.latitude,
+					longitude: a.longitude,
+				}) -
+				distanceKm(anchorCoord, {
+					latitude: b.latitude,
+					longitude: b.longitude,
+				}),
+		);
+	}, [spots, activeSpotId, userLocation]);
+
+	const loopData = useMemo<LoopSpotItem[]>(() => {
+		if (orderedSpots.length === 0) return [];
+		const lastSpot = orderedSpots[orderedSpots.length - 1];
+		const firstSpot = orderedSpots[0];
 
 		return [
 			{
 				loopKey: `clone-tail-${lastSpot.id}`,
 				spot: lastSpot,
-				spotIndex: spots.length - 1,
+				spotIndex: orderedSpots.length - 1,
 			},
-			...spots.map((spot, spotIndex) => ({
+			...orderedSpots.map((spot, spotIndex) => ({
 				loopKey: spot.id,
 				spot,
 				spotIndex,
 			})),
 			{ loopKey: `clone-head-${firstSpot.id}`, spot: firstSpot, spotIndex: 0 },
 		];
-	}, [spots]);
+	}, [orderedSpots]);
 
 	const activeIndex = Math.max(
 		0,
-		spots.findIndex((s) => s.id === activeSpotId),
+		orderedSpots.findIndex((s) => s.id === activeSpotId),
 	);
 
 	useEffect(() => {
@@ -246,7 +300,8 @@ export const SpotsCarouselModal = memo(function SpotsCarouselModal({
 
 	const handleMomentumScrollEnd = useCallback(
 		(event: { nativeEvent: { contentOffset: { x: number } } }) => {
-			if (!visible || spots.length === 0 || isWrappingRef.current) return;
+			if (!visible || orderedSpots.length === 0 || isWrappingRef.current)
+				return;
 
 			const offsetX = event.nativeEvent.contentOffset.x;
 			const index = Math.round(offsetX / SNAP_INTERVAL);
@@ -259,7 +314,7 @@ export const SpotsCarouselModal = memo(function SpotsCarouselModal({
 					isWrappingRef.current = false;
 				});
 
-				const firstSpot = spots[0];
+				const firstSpot = orderedSpots[0];
 				if (firstSpot && firstSpot.id !== activeSpotId) {
 					lastScrolledSpotIdRef.current = firstSpot.id;
 					onSelectSpot(firstSpot);
@@ -268,7 +323,7 @@ export const SpotsCarouselModal = memo(function SpotsCarouselModal({
 			}
 
 			if (index <= 0) {
-				const realLastIndex = spots.length;
+				const realLastIndex = orderedSpots.length;
 				isWrappingRef.current = true;
 				listRef.current?.scrollToIndex({
 					index: realLastIndex,
@@ -278,7 +333,7 @@ export const SpotsCarouselModal = memo(function SpotsCarouselModal({
 					isWrappingRef.current = false;
 				});
 
-				const lastSpot = spots[spots.length - 1];
+				const lastSpot = orderedSpots[orderedSpots.length - 1];
 				if (lastSpot && lastSpot.id !== activeSpotId) {
 					lastScrolledSpotIdRef.current = lastSpot.id;
 					onSelectSpot(lastSpot);
@@ -292,7 +347,7 @@ export const SpotsCarouselModal = memo(function SpotsCarouselModal({
 				onSelectSpot(currentItem.spot);
 			}
 		},
-		[activeSpotId, loopData, onSelectSpot, spots, visible],
+		[activeSpotId, loopData, onSelectSpot, orderedSpots, visible],
 	);
 
 	const renderItem = useCallback(
