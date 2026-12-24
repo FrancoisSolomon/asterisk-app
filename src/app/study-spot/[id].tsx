@@ -28,10 +28,7 @@ import {
 	useLocalSearchParams,
 	useRouter,
 } from "expo-router";
-import {
-	SafeAreaView,
-	useSafeAreaInsets,
-} from "react-native-safe-area-context";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useTheme } from "@/components/settings-ui";
 import { MyReservationsSection } from "@/components/reservation/my-reservations-section";
@@ -52,9 +49,13 @@ import type { ReservationRow } from "@/types/reservations";
 import type {
 	DayKey,
 	OpeningHours,
-	StudySpot,
+	StudySpot as BaseStudySpot,
 	StudyTable,
 } from "@/types/study-spot";
+
+type StudySpot = BaseStudySpot & {
+	image_url?: string | null;
+};
 
 type IconName = ComponentProps<typeof Ionicons>["name"];
 type Theme = ReturnType<typeof useTheme>;
@@ -64,6 +65,11 @@ type OccupancyRow = {
 	starts_at: string;
 	ends_at: string;
 };
+
+const STUDY_SPOT_IMAGES_BUCKET = "study-spots";
+const HERO_IMAGE_HEIGHT = 320;
+const PULL_RANGE = 65;
+const MAX_PULL_SCALE = 1.6;
 
 const DAY_LABELS: { key: DayKey; label: string }[] = [
 	{ key: "mon", label: "Ma" },
@@ -84,6 +90,16 @@ const JS_DAY_TO_KEY: DayKey[] = [
 	"fri",
 	"sat",
 ];
+
+function resolveSpotImageUrl(imageUrl?: string | null): string | null {
+	const trimmed = imageUrl?.trim();
+	if (!trimmed) return null;
+	if (/^https?:\/\//i.test(trimmed)) return trimmed;
+
+	const path = trimmed.replace(/^\/+/, "");
+	return supabase.storage.from(STUDY_SPOT_IMAGES_BUCKET).getPublicUrl(path).data
+		.publicUrl;
+}
 
 function formatFloorLabel(floor: number): string {
 	return floor === 0 ? "Gelijkvloers" : `Verdiep ${floor}`;
@@ -120,6 +136,97 @@ const openAddressInMaps = async (address: string) => {
 		`https://www.google.com/maps/search/?api=1&query=${query}`,
 	);
 };
+
+function SpotHeroBackdrop({
+	imageUrl,
+	name,
+	theme,
+	scrollY,
+}: {
+	imageUrl?: string | null;
+	name: string;
+	theme: Theme;
+	scrollY: Animated.Value;
+}) {
+	const [failed, setFailed] = useState(false);
+	const resolvedUrl = useMemo(() => resolveSpotImageUrl(imageUrl), [imageUrl]);
+
+	useEffect(() => {
+		setFailed(false);
+	}, [resolvedUrl]);
+
+	const pullDistance = scrollY.interpolate({
+		inputRange: [-PULL_RANGE * 2, 0],
+		outputRange: [PULL_RANGE * 2, 0],
+		extrapolateRight: "clamp",
+	});
+
+	const pullScale = scrollY.interpolate({
+		inputRange: [-PULL_RANGE, 0],
+		outputRange: [MAX_PULL_SCALE, 1],
+		extrapolateRight: "clamp",
+	});
+
+	const parallaxY = scrollY.interpolate({
+		inputRange: [0, HERO_IMAGE_HEIGHT],
+		outputRange: [0, -HERO_IMAGE_HEIGHT * 0.25],
+		extrapolateLeft: "clamp",
+		extrapolateRight: "clamp",
+	});
+
+	const anchorTopY = scrollY.interpolate({
+		inputRange: [-PULL_RANGE, 0],
+		outputRange: [(HERO_IMAGE_HEIGHT * (MAX_PULL_SCALE - 1)) / 2, 0],
+		extrapolateRight: "clamp",
+	});
+
+	const imageTransform = [
+		{ translateY: Animated.add(parallaxY, anchorTopY) },
+		{ scale: pullScale },
+	];
+
+	if (!resolvedUrl || failed) {
+		return (
+			<Animated.View
+				style={[
+					styles.heroBackdrop,
+					styles.heroPlaceholder,
+					{
+						backgroundColor: theme.backgroundElement,
+						transform: [{ translateY: pullDistance }],
+					},
+				]}
+			>
+				<Ionicons
+					name="image-outline"
+					size={36}
+					color={theme.mutedForeground}
+				/>
+				<Text
+					style={[styles.heroPlaceholderText, { color: theme.textSecondary }]}
+				>
+					Geen foto beschikbaar voor {name}
+				</Text>
+			</Animated.View>
+		);
+	}
+
+	return (
+		<Animated.Image
+			source={{ uri: resolvedUrl }}
+			style={[
+				styles.heroBackdrop,
+				{
+					backgroundColor: theme.backgroundElement,
+					transform: imageTransform,
+				},
+			]}
+			resizeMode="cover"
+			accessibilityLabel={`Foto van ${name}`}
+			onError={() => setFailed(true)}
+		/>
+	);
+}
 
 function SectionTitle({ title, theme }: { title: string; theme: Theme }) {
 	return (
@@ -506,7 +613,7 @@ export default function StudySpotDetailScreen() {
 	const insets = useSafeAreaInsets();
 	const theme = useTheme();
 
-	const cached = getSelectedSpot();
+	const cached = getSelectedSpot() as StudySpot | null;
 	const initialSpot = cached && cached.id === id ? cached : null;
 
 	const [spot, setSpot] = useState<StudySpot | null>(initialSpot);
@@ -532,6 +639,8 @@ export default function StudySpotDetailScreen() {
 	const [cancellingId, setCancellingId] = useState<string | null>(null);
 
 	const heartScale = useRef(new Animated.Value(1)).current;
+	const scrollY = useRef(new Animated.Value(0)).current;
+	const hapticFiredRef = useRef(false);
 
 	useEffect(() => {
 		const timer = setInterval(() => setNowTick(Date.now()), 30_000);
@@ -606,7 +715,7 @@ export default function StudySpotDetailScreen() {
 			const { data, error } = await supabase
 				.from("study_spots")
 				.select(
-					"id, name, building, floor_or_area, address, city, description, has_wifi, has_coffee, has_water, has_relax_room, opening_hours, total_seats, latitude, longitude",
+					"id, name, building, floor_or_area, address, city, description, image_url, has_wifi, has_coffee, has_water, has_relax_room, opening_hours, total_seats, latitude, longitude",
 				)
 				.eq("id", id)
 				.single();
@@ -730,9 +839,6 @@ export default function StudySpotDetailScreen() {
 
 	const handleRefresh = useCallback(async () => {
 		if (!id) return;
-		void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(
-			() => undefined,
-		);
 		setRefreshing(true);
 		try {
 			await Promise.all([
@@ -743,8 +849,34 @@ export default function StudySpotDetailScreen() {
 			]);
 		} finally {
 			setRefreshing(false);
+			hapticFiredRef.current = false;
 		}
 	}, [id, fetchSpot, fetchTables, fetchOccupancy, fetchReservations]);
+
+	const handleScroll = useMemo(
+		() =>
+			Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], {
+				useNativeDriver: true,
+				listener: (event: {
+					nativeEvent: { contentOffset: { y: number } };
+				}) => {
+					const offsetY = event.nativeEvent.contentOffset.y;
+					if (
+						offsetY <= -PULL_RANGE &&
+						!hapticFiredRef.current &&
+						!refreshing
+					) {
+						hapticFiredRef.current = true;
+						void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(
+							() => undefined,
+						);
+					} else if (offsetY > -20) {
+						hapticFiredRef.current = false;
+					}
+				},
+			}),
+		[refreshing, scrollY],
+	);
 
 	const handleToggleFavorite = useCallback(async () => {
 		if (!id || togglingFavorite) return;
@@ -853,200 +985,230 @@ export default function StudySpotDetailScreen() {
 
 	return (
 		<View style={[styles.screen, { backgroundColor: theme.background }]}>
-			<SafeAreaView style={styles.screen} edges={["left", "right", "bottom"]}>
-				<Stack.Screen
-					options={{
-						headerShown: true,
-						headerTransparent: false,
-						headerBlurEffect: "systemMaterial",
-						headerShadowVisible: false,
-						headerStyle: { backgroundColor: theme.background },
-						headerTintColor: theme.text,
-						headerTitleStyle: { color: theme.text, fontWeight: "600" },
-						title: spot?.name ?? "Studieplek",
-						headerLeft: ({ canGoBack, tintColor }) => (
-							<Pressable
-								onPress={() => {
-									if (canGoBack || router.canGoBack()) {
-										router.back();
-									} else {
-										router.replace("/");
-									}
-								}}
-								hitSlop={10}
-								accessibilityRole="button"
-								accessibilityLabel="Terug"
-								style={({ pressed }) => [
-									styles.headerButton,
-									pressed && { opacity: 0.7 },
-								]}
-							>
+			<Stack.Screen
+				options={{
+					headerShown: true,
+					headerTransparent: true,
+					headerShadowVisible: false,
+					headerTitle: "",
+					title: "",
+					headerBackground: () => null,
+					headerLeft: ({ canGoBack }) => (
+						<Pressable
+							onPress={() => {
+								if (canGoBack || router.canGoBack()) {
+									router.back();
+								} else {
+									router.replace("/");
+								}
+							}}
+							hitSlop={10}
+							accessibilityRole="button"
+							accessibilityLabel="Terug"
+							style={({ pressed }) => [
+								styles.headerButton,
+								pressed && { opacity: 0.7 },
+							]}
+						>
+							<Ionicons
+								name={Platform.OS === "ios" ? "chevron-back" : "arrow-back"}
+								size={24}
+								color={theme.mutedForeground}
+							/>
+						</Pressable>
+					),
+					headerRight: () => (
+						<Pressable
+							onPress={handleToggleFavorite}
+							disabled={togglingFavorite}
+							accessibilityRole="button"
+							hitSlop={10}
+							style={({ pressed }) => [
+								styles.headerButton,
+								pressed && { opacity: 0.7 },
+							]}
+						>
+							<Animated.View style={{ transform: [{ scale: heartScale }] }}>
 								<Ionicons
-									name={Platform.OS === "ios" ? "chevron-back" : "arrow-back"}
-									size={24}
+									name={isFavorite ? "heart" : "heart-outline"}
+									size={22}
+									color={isFavorite ? theme.destructive : theme.mutedForeground}
 								/>
-							</Pressable>
-						),
-						headerRight: () => (
-							<Pressable
-								onPress={handleToggleFavorite}
-								disabled={togglingFavorite}
-								accessibilityRole="button"
-								hitSlop={10}
-								style={({ pressed }) => [
-									styles.headerButton,
-									pressed && { opacity: 0.7 },
-								]}
-							>
-								<Animated.View style={{ transform: [{ scale: heartScale }] }}>
-									<Ionicons
-										name={isFavorite ? "heart" : "heart-outline"}
-										size={22}
-										color={isFavorite ? theme.destructive : theme.text}
-									/>
-								</Animated.View>
-							</Pressable>
-						),
-					}}
-				/>
+							</Animated.View>
+						</Pressable>
+					),
+				}}
+			/>
 
-				{loading ? (
-					<View style={styles.centered}>
-						<ActivityIndicator color={theme.primary} />
-					</View>
-				) : !spot ? (
-					<View style={styles.centered}>
-						<Text style={[styles.errorText, { color: theme.textSecondary }]}>
-							{errorMsg ?? "Studieplek niet gevonden."}
-						</Text>
-					</View>
-				) : (
-					<ScrollView
+			{loading ? (
+				<View style={styles.centered}>
+					<ActivityIndicator color={theme.primary} />
+				</View>
+			) : !spot ? (
+				<View style={styles.centered}>
+					<Text style={[styles.errorText, { color: theme.textSecondary }]}>
+						{errorMsg ?? "Studieplek niet gevonden."}
+					</Text>
+				</View>
+			) : (
+				<View style={styles.screen}>
+					<SpotHeroBackdrop
+						imageUrl={spot.image_url}
+						name={spot.name}
+						theme={theme}
+						scrollY={scrollY}
+					/>
+
+					<Animated.ScrollView
 						showsVerticalScrollIndicator={false}
-						style={{ backgroundColor: theme.background }}
-						contentContainerStyle={[
-							styles.container,
-							{ paddingBottom: Math.max(insets.bottom, 24) + 92 },
-						]}
+						style={styles.scrollOverlay}
+						scrollEventThrottle={16}
+						onScroll={handleScroll}
+						contentContainerStyle={{
+							paddingTop: HERO_IMAGE_HEIGHT - 24,
+							paddingBottom: Math.max(insets.bottom, 24) + 92,
+						}}
 						refreshControl={
 							<RefreshControl
 								refreshing={refreshing}
 								onRefresh={handleRefresh}
-								tintColor={theme.primary}
-								colors={[theme.primary]}
-								progressBackgroundColor={theme.backgroundElement}
+								progressViewOffset={HERO_IMAGE_HEIGHT + 8}
+								tintColor="transparent"
+								colors={["transparent"]}
+								progressBackgroundColor="transparent"
 							/>
 						}
 					>
-						<View style={styles.hero}>
-							<View
-								style={[styles.heroIcon, { backgroundColor: theme.primary }]}
-							>
-								<Ionicons name="library-outline" size={24} color="#ffffff" />
-							</View>
-							<View style={styles.heroText}>
-								<Text style={[styles.title, { color: theme.text }]}>
-									{spot.name}
-								</Text>
-								<Text style={[styles.subtitle, { color: theme.textSecondary }]}>
-									{spot.building} · {spot.floor_or_area} · {spot.city}
-								</Text>
-							</View>
-						</View>
-
-						<MyReservationsSection
-							theme={theme}
-							userId={userId}
-							reservations={confirmedReservations}
-							loading={loadingReservations}
-							cancellingId={cancellingId}
-							onCancel={handleCancelReservation}
-						/>
-
-						<SectionTitle title="Overzicht" theme={theme} />
-						<DetailRow
-							theme={theme}
-							icon="people-outline"
-							label="Capaciteit"
-							value={`${spot.total_seats} plaatsen${floorsSummary ? ` · ${floorsSummary}` : ""}`}
-						/>
-						{spot.address ? (
-							<DetailRow
-								theme={theme}
-								icon="location-outline"
-								label="Adres"
-								value={spot.address}
-								onPress={() => openAddressInMaps(spot.address)}
-							/>
-						) : null}
-
-						{spot.opening_hours ? (
-							<>
-								<SectionTitle title="Openingstijden" theme={theme} />
-								<DetailRow
-									theme={theme}
-									icon="time-outline"
-									label="Weekoverzicht"
-									content={
-										<WeeklyHoursStrip
-											openingHours={spot.opening_hours}
-											theme={theme}
+						<View style={[styles.sheet, { backgroundColor: theme.background }]}>
+							<View style={styles.sheetInner}>
+								<View style={styles.hero}>
+									<View
+										style={[
+											styles.heroIcon,
+											{ backgroundColor: theme.primary },
+										]}
+									>
+										<Ionicons
+											name="library-outline"
+											size={24}
+											color="#ffffff"
 										/>
-									}
+									</View>
+									<View style={styles.heroText}>
+										<Text style={[styles.title, { color: theme.text }]}>
+											{spot.name}
+										</Text>
+										<Text
+											style={[styles.subtitle, { color: theme.textSecondary }]}
+										>
+											{spot.building} · {spot.floor_or_area} · {spot.city}
+										</Text>
+									</View>
+								</View>
+
+								<MyReservationsSection
+									theme={theme}
+									userId={userId}
+									reservations={confirmedReservations}
+									loading={loadingReservations}
+									cancellingId={cancellingId}
+									onCancel={handleCancelReservation}
 								/>
-							</>
-						) : null}
 
-						<SectionTitle title="Tafels" theme={theme} />
-						<FloorsAndTablesSection
-							tables={tables}
-							occupiedTableIds={occupiedTableIds}
-							loading={loadingTables}
-							theme={theme}
-							onSelectTable={handleSelectTable}
-						/>
-
-						<SectionTitle title="Voorzieningen" theme={theme} />
-						<View style={styles.pills}>
-							<AmenityPill label="Wifi" active={spot.has_wifi} theme={theme} />
-							<AmenityPill
-								label="Koffie"
-								active={spot.has_coffee}
-								theme={theme}
-							/>
-							<AmenityPill
-								label="Water"
-								active={spot.has_water}
-								theme={theme}
-							/>
-							<AmenityPill
-								label="Ontspanningsruimte"
-								active={spot.has_relax_room}
-								theme={theme}
-							/>
-							<AmenityPill label="Stroom" active={hasAnyPower} theme={theme} />
-							<AmenityPill
-								label="Stiltezone"
-								active={hasAnyQuietZone}
-								theme={theme}
-							/>
-						</View>
-
-						{spot.description ? (
-							<>
-								<SectionTitle title="Beschrijving" theme={theme} />
+								<SectionTitle title="Overzicht" theme={theme} />
 								<DetailRow
 									theme={theme}
-									icon="document-text-outline"
-									label="Toelichting"
-									value={spot.description}
-									multiline
+									icon="people-outline"
+									label="Capaciteit"
+									value={`${spot.total_seats} plaatsen${floorsSummary ? ` · ${floorsSummary}` : ""}`}
 								/>
-							</>
-						) : null}
-					</ScrollView>
-				)}
-			</SafeAreaView>
+								{spot.address ? (
+									<DetailRow
+										theme={theme}
+										icon="location-outline"
+										label="Adres"
+										value={spot.address}
+										onPress={() => openAddressInMaps(spot.address)}
+									/>
+								) : null}
+
+								{spot.opening_hours ? (
+									<>
+										<SectionTitle title="Openingstijden" theme={theme} />
+										<DetailRow
+											theme={theme}
+											icon="time-outline"
+											label="Weekoverzicht"
+											content={
+												<WeeklyHoursStrip
+													openingHours={spot.opening_hours}
+													theme={theme}
+												/>
+											}
+										/>
+									</>
+								) : null}
+
+								<SectionTitle title="Tafels" theme={theme} />
+								<FloorsAndTablesSection
+									tables={tables}
+									occupiedTableIds={occupiedTableIds}
+									loading={loadingTables}
+									theme={theme}
+									onSelectTable={handleSelectTable}
+								/>
+
+								<SectionTitle title="Voorzieningen" theme={theme} />
+								<View style={styles.pills}>
+									<AmenityPill
+										label="Wifi"
+										active={spot.has_wifi}
+										theme={theme}
+									/>
+									<AmenityPill
+										label="Koffie"
+										active={spot.has_coffee}
+										theme={theme}
+									/>
+									<AmenityPill
+										label="Water"
+										active={spot.has_water}
+										theme={theme}
+									/>
+									<AmenityPill
+										label="Ontspanningsruimte"
+										active={spot.has_relax_room}
+										theme={theme}
+									/>
+									<AmenityPill
+										label="Stroom"
+										active={hasAnyPower}
+										theme={theme}
+									/>
+									<AmenityPill
+										label="Stiltezone"
+										active={hasAnyQuietZone}
+										theme={theme}
+									/>
+								</View>
+
+								{spot.description ? (
+									<>
+										<SectionTitle title="Beschrijving" theme={theme} />
+										<DetailRow
+											theme={theme}
+											icon="document-text-outline"
+											label="Toelichting"
+											value={spot.description}
+											multiline
+										/>
+									</>
+								) : null}
+							</View>
+						</View>
+					</Animated.ScrollView>
+				</View>
+			)}
 
 			{!loading && spot ? (
 				<View
@@ -1090,7 +1252,35 @@ const styles = StyleSheet.create({
 		padding: Spacing.four,
 	},
 	errorText: { fontSize: 15, textAlign: "center" },
-	container: {
+	heroBackdrop: {
+		position: "absolute",
+		top: 0,
+		left: 0,
+		right: 0,
+		width: "100%",
+		height: HERO_IMAGE_HEIGHT + 32,
+	},
+	heroPlaceholder: {
+		justifyContent: "center",
+		alignItems: "center",
+		gap: 8,
+		paddingHorizontal: Spacing.four,
+	},
+	heroPlaceholderText: {
+		fontSize: 14,
+		textAlign: "center",
+	},
+	scrollOverlay: {
+		flex: 1,
+		backgroundColor: "transparent",
+	},
+	sheet: {
+		borderTopLeftRadius: 24,
+		borderTopRightRadius: 24,
+		paddingTop: Spacing.two,
+		minHeight: 600,
+	},
+	sheetInner: {
 		paddingHorizontal: Spacing.two,
 		width: "100%",
 		maxWidth: MaxContentWidth,
@@ -1101,7 +1291,6 @@ const styles = StyleSheet.create({
 		alignItems: "center",
 		gap: Spacing.three,
 		padding: 12,
-		marginTop: Spacing.two,
 		marginBottom: Spacing.one,
 		borderRadius: Radius.base,
 	},

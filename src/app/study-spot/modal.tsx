@@ -617,7 +617,7 @@ export default function StudySpotBookingModalScreen() {
 				}}
 			/>
 
-			<SafeAreaView style={styles.screen} edges={["left", "right"]}>
+			<SafeAreaView style={styles.screen} edges={["top", "left", "right"]}>
 				<View style={styles.calendarWrap}>
 					<ScrollView
 						horizontal

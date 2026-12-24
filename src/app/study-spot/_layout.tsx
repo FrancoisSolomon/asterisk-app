@@ -1,31 +1,19 @@
-import { Stack } from "expo-router";
-import { useTheme } from "@/components/settings-ui";
+import { Platform, Pressable, useColorScheme } from "react-native";
+import { Stack, router } from "expo-router";
 
-export default function StudySpotLayout() {
-	const theme = useTheme();
+import { Colors } from "@/constants/theme";
+
+export default function ProfileLayout() {
+	const colorScheme = useColorScheme();
+	const theme = colorScheme === "dark" ? Colors.dark : Colors.light;
 
 	return (
-		<Stack
-			screenOptions={{
-				headerStyle: { backgroundColor: theme.background },
-				headerTintColor: theme.text,
-				headerTitleStyle: { color: theme.text, fontWeight: "600" },
-				headerShadowVisible: false,
-			}}
-		>
-			<Stack.Screen
-				name="[id]"
-				options={{
-					title: "Studieplek",
-					headerBackTitle: "Terug",
-					headerBackButtonDisplayMode: "minimal",
-				}}
-			/>
+		<Stack>
+			<Stack.Screen name="[id]" />
 			<Stack.Screen
 				name="modal"
 				options={{
 					presentation: "modal",
-					title: "Tafel reserveren",
 				}}
 			/>
 		</Stack>
