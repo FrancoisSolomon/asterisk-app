@@ -18,8 +18,9 @@ import type { DayKey, OpeningHours, StudySpot } from "@/types/study-spot";
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get("window");
 const CARD_HORIZONTAL_MARGIN = 12;
+const CARD_GAP = 12;
 const CARD_WIDTH = SCREEN_WIDTH - CARD_HORIZONTAL_MARGIN * 2;
-const SNAP_INTERVAL = CARD_WIDTH + CARD_HORIZONTAL_MARGIN;
+const SNAP_INTERVAL = CARD_WIDTH + CARD_GAP;
 
 const DAY_KEYS_BY_JS_DAY: DayKey[] = [
 	"sun",
@@ -117,7 +118,8 @@ const SpotCard = memo(function SpotCard({
 					</Text>
 					<Text
 						style={[styles.title, { color: theme.cardForeground }]}
-						numberOfLines={2}
+						numberOfLines={1}
+						ellipsizeMode="tail"
 					>
 						{spot.name}
 					</Text>
@@ -378,7 +380,7 @@ export const SpotsCarouselModal = memo(function SpotsCarouselModal({
 	return (
 		<View style={styles.overlayRoot} pointerEvents="box-none">
 			<View
-				style={[styles.sheetContainer, { paddingBottom: 112 }]}
+				style={[styles.sheetContainer, { paddingBottom: 110 }]}
 				pointerEvents="box-none"
 			>
 				<FlatList
@@ -421,9 +423,11 @@ const styles = StyleSheet.create({
 	sheetContainer: { gap: 4 },
 	listContent: {
 		paddingHorizontal: CARD_HORIZONTAL_MARGIN,
-		gap: CARD_HORIZONTAL_MARGIN,
 	},
-	slideItem: { width: CARD_WIDTH },
+	slideItem: {
+		width: CARD_WIDTH,
+		marginRight: CARD_GAP,
+	},
 	card: {
 		borderWidth: 1,
 		borderRadius: 24,
