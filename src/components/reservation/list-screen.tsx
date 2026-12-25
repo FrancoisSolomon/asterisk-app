@@ -23,6 +23,7 @@ import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/providers/auth-provider";
 
 type ReservationMode = "current" | "past" | "cancelled";
+type ReservationStatus = "confirmed" | "checked_in" | "cancelled" | "late";
 
 type SpotSummary = {
 	name: string;
@@ -41,8 +42,10 @@ type ReservationWithSpot = {
 	study_table_id: string | null;
 	starts_at: string;
 	ends_at: string;
-	status: "confirmed" | "cancelled";
+	status: ReservationStatus;
 	cancelled_at: string | null;
+	late_at: string | null;
+	checked_in_at: string | null;
 	study_spots: SpotSummary | SpotSummary[] | null;
 	study_tables: TableSummary | TableSummary[] | null;
 };
@@ -63,6 +66,22 @@ function getTable(
 
 function formatFloorLabel(floor: number): string {
 	return floor === 0 ? "Gelijkvloers" : `Verdiep ${floor}`;
+}
+
+function isReservationLate(r: ReservationWithSpot): boolean {
+	return r.status === "late" || r.late_at !== null;
+}
+
+function isReservationCheckedIn(r: ReservationWithSpot): boolean {
+	return r.status === "checked_in" || r.checked_in_at !== null;
+}
+
+function formatCheckedInTime(iso: string | null): string | null {
+	if (!iso) return null;
+	return new Date(iso).toLocaleTimeString("nl-BE", {
+		hour: "2-digit",
+		minute: "2-digit",
+	});
 }
 
 export function ReservationsListScreen({
@@ -96,13 +115,13 @@ export function ReservationsListScreen({
 			let query = supabase
 				.from("study_spot_reservations")
 				.select(
-					"id, study_spot_id, study_table_id, starts_at, ends_at, status, cancelled_at, study_spots:study_spot_id (name, building, city), study_tables:study_table_id (floor, table_number)",
+					"id, study_spot_id, study_table_id, starts_at, ends_at, status, cancelled_at, late_at, checked_in_at, study_spots:study_spot_id (name, building, city), study_tables:study_table_id (floor, table_number)",
 				)
 				.eq("user_id", userId);
 
 			if (mode === "current") {
 				query = query
-					.eq("status", "confirmed")
+					.in("status", ["confirmed", "checked_in"])
 					.order("starts_at", { ascending: true });
 			} else if (mode === "cancelled") {
 				query = query
@@ -111,7 +130,7 @@ export function ReservationsListScreen({
 					.order("starts_at", { ascending: false });
 			} else {
 				query = query
-					.eq("status", "confirmed")
+					.in("status", ["confirmed", "checked_in", "late"])
 					.order("starts_at", { ascending: false });
 			}
 
@@ -179,14 +198,19 @@ export function ReservationsListScreen({
 		const now = Date.now();
 		if (mode === "current") {
 			return items.filter(
-				(r) => r.status === "confirmed" && new Date(r.ends_at).getTime() >= now,
+				(r) =>
+					(r.status === "confirmed" || r.status === "checked_in") &&
+					!isReservationLate(r) &&
+					new Date(r.ends_at).getTime() >= now,
 			);
 		}
 		if (mode === "cancelled") {
 			return items.filter((r) => r.status === "cancelled");
 		}
 		return items.filter(
-			(r) => r.status === "confirmed" && new Date(r.ends_at).getTime() < now,
+			(r) =>
+				r.status !== "cancelled" &&
+				(isReservationLate(r) || new Date(r.ends_at).getTime() < now),
 		);
 	}, [items, mode]);
 
@@ -245,6 +269,9 @@ export function ReservationsListScreen({
 						{filteredItems.map((item) => {
 							const spot = getSpot(item.study_spots);
 							const table = getTable(item.study_tables);
+							const isLate = isReservationLate(item);
+							const isCheckedIn = isReservationCheckedIn(item);
+							const checkedInTime = formatCheckedInTime(item.checked_in_at);
 							const metaParts = [
 								table
 									? `Tafel ${table.table_number} · ${formatFloorLabel(table.floor)}`
@@ -253,14 +280,30 @@ export function ReservationsListScreen({
 								spot?.city,
 							].filter(Boolean);
 
+							const cardBackground = isLate
+								? `${theme.destructive}12`
+								: isCheckedIn
+									? `${theme.accent}66`
+									: palette.cardBg;
+							const cardBorder = isLate
+								? `${theme.destructive}55`
+								: isCheckedIn
+									? `${theme.primary}66`
+									: palette.border;
+							const accentColor = isLate
+								? theme.destructive
+								: isCheckedIn
+									? theme.accentForeground
+									: palette.accent;
+
 							return (
 								<View
 									key={item.id}
 									style={[
 										styles.card,
 										{
-											backgroundColor: palette.cardBg,
-											borderColor: palette.border,
+											backgroundColor: cardBackground,
+											borderColor: cardBorder,
 										},
 									]}
 								>
@@ -270,24 +313,67 @@ export function ReservationsListScreen({
 										}
 										style={styles.cardMain}
 									>
-										<Text
-											style={[styles.spotName, { color: theme.text }]}
-											numberOfLines={1}
-										>
-											{spot?.name ?? "Studieplek"}
-										</Text>
+										<View style={styles.titleRow}>
+											<Text
+												style={[styles.spotName, { color: theme.text }]}
+												numberOfLines={1}
+											>
+												{spot?.name ?? "Studieplek"}
+											</Text>
+											{isLate ? (
+												<View
+													style={[
+														styles.badge,
+														{ backgroundColor: `${theme.destructive}20` },
+													]}
+												>
+													<Text
+														style={[
+															styles.badgeText,
+															{ color: theme.destructive },
+														]}
+													>
+														Te laat
+													</Text>
+												</View>
+											) : isCheckedIn ? (
+												<View
+													style={[
+														styles.badge,
+														styles.checkedBadge,
+														{
+															backgroundColor: `${theme.primary}1A`,
+															borderColor: `${theme.primary}44`,
+														},
+													]}
+												>
+													<Ionicons
+														name="checkmark-circle"
+														size={13}
+														color={theme.primary}
+													/>
+													<Text
+														style={[styles.badgeText, { color: theme.primary }]}
+													>
+														{checkedInTime
+															? `Ingecheckt · ${checkedInTime}`
+															: "Ingecheckt"}
+													</Text>
+												</View>
+											) : null}
+										</View>
 										<Text
 											style={[styles.meta, { color: theme.textSecondary }]}
 											numberOfLines={1}
 										>
 											{metaParts.join(" · ")}
 										</Text>
-										<Text style={[styles.time, { color: palette.accent }]}>
+										<Text style={[styles.time, { color: accentColor }]}>
 											{formatReservationRange(item.starts_at, item.ends_at)}
 										</Text>
 									</Pressable>
 
-									{mode === "current" ? (
+									{mode === "current" && !isCheckedIn ? (
 										<Pressable
 											onPress={() => handleCancel(item)}
 											disabled={cancellingId === item.id}
@@ -364,7 +450,24 @@ const styles = StyleSheet.create({
 		gap: Spacing.two,
 	},
 	cardMain: { flex: 1, gap: 2 },
-	spotName: { fontSize: 16, fontWeight: "600" },
+	titleRow: {
+		flexDirection: "row",
+		alignItems: "center",
+		gap: Spacing.one + Spacing.half,
+	},
+	spotName: { fontSize: 16, fontWeight: "600", flexShrink: 1 },
+	badge: {
+		paddingHorizontal: 8,
+		paddingVertical: 2,
+		borderRadius: Radius.base - 2,
+	},
+	checkedBadge: {
+		flexDirection: "row",
+		alignItems: "center",
+		gap: 4,
+		borderWidth: 1,
+	},
+	badgeText: { fontSize: 11, fontWeight: "600" },
 	meta: { fontSize: 13 },
 	time: { fontSize: 13, fontWeight: "600", marginTop: 2 },
 	cancelBtn: {

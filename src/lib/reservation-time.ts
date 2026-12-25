@@ -1,6 +1,6 @@
 import type { DayKey, OpeningHours } from "@/types/study-spot";
 
-export const RESERVATION_TIMEZONE = "Europe/Amsterdam";
+export const RESERVATION_TIMEZONE = "Europe/Brussels";
 
 const DAY_KEYS_BY_JS_DOW: DayKey[] = [
 	"sun",
@@ -59,7 +59,7 @@ export function minutesToHhmm(mins: number): string {
 export function buildTimeOptions(
 	openStr: string | null,
 	closeStr: string | null,
-	stepMinutes = 30,
+	stepMinutes = 15,
 ): string[] {
 	if (!openStr || !closeStr) return [];
 	const start = timeToMinutes(openStr);
@@ -77,9 +77,8 @@ export function getMinBookableDateAndMinutes(
 	now = new Date(),
 	timezone = RESERVATION_TIMEZONE,
 ): { dateIso: string; minutes: number } {
-	const plus30Ms = now.getTime() + 30 * 60_000;
-	const slotMs = 30 * 60_000;
-	const roundedMs = Math.ceil(plus30Ms / slotMs) * slotMs;
+	const slotMs = 15 * 60_000;
+	const roundedMs = Math.ceil(now.getTime() / slotMs) * slotMs;
 	const rounded = new Date(roundedMs);
 
 	const parts = new Intl.DateTimeFormat("en-CA", {
@@ -115,8 +114,8 @@ export function formatCalendarChip(
 			? "Vandaag"
 			: offsetDays === 1
 				? "Morgen"
-				: dt.toLocaleDateString("nl-NL", { weekday: "short", timeZone: "UTC" });
-	const bottom = dt.toLocaleDateString("nl-NL", {
+				: dt.toLocaleDateString("nl-BE", { weekday: "short", timeZone: "UTC" });
+	const bottom = dt.toLocaleDateString("nl-BE", {
 		day: "numeric",
 		month: "short",
 		timeZone: "UTC",
@@ -128,7 +127,7 @@ export function formatTimeShort(
 	iso: string,
 	timezone = RESERVATION_TIMEZONE,
 ): string {
-	return new Date(iso).toLocaleTimeString("nl-NL", {
+	return new Date(iso).toLocaleTimeString("nl-BE", {
 		hour: "2-digit",
 		minute: "2-digit",
 		timeZone: timezone,
@@ -140,7 +139,7 @@ export function formatReservationRange(
 	endsAt: string,
 	timezone = RESERVATION_TIMEZONE,
 ): string {
-	const startDate = new Date(startsAt).toLocaleDateString("nl-NL", {
+	const startDate = new Date(startsAt).toLocaleDateString("nl-BE", {
 		weekday: "short",
 		day: "numeric",
 		month: "short",

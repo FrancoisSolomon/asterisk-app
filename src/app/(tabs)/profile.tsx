@@ -372,6 +372,12 @@ export default function ProfileScreen() {
 						{sectionTitle("Reservaties")}
 						<Row
 							theme={theme}
+							icon="qr-code-outline"
+							label="Check in"
+							onPress={() => router.push("/profile/check-ins")}
+						/>
+						<Row
+							theme={theme}
 							icon="calendar-outline"
 							label="Huidige reservaties"
 							onPress={() => router.push("/profile/reservations/current")}

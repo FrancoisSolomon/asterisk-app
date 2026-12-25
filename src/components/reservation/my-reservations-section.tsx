@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import {
 	ActivityIndicator,
 	Pressable,
@@ -28,6 +29,14 @@ export function MyReservationsSection({
 	cancellingId: string | null;
 	onCancel: (reservation: ReservationRow) => void;
 }) {
+	const upcomingReservations = useMemo(() => {
+		const nowMs = Date.now();
+		return reservations.filter((res) => {
+			const endMs = Date.parse(res.ends_at);
+			return Number.isFinite(endMs) && endMs > nowMs;
+		});
+	}, [reservations]);
+
 	return (
 		<>
 			<Text style={[styles.sectionTitle, { color: theme.textSecondary }]}>
@@ -39,13 +48,13 @@ export function MyReservationsSection({
 				</Text>
 			) : loading ? (
 				<ActivityIndicator color={theme.primary} style={styles.inlineLoader} />
-			) : reservations.length === 0 ? (
+			) : upcomingReservations.length === 0 ? (
 				<Text style={[styles.emptyHint, { color: theme.textSecondary }]}>
-					Je hebt nog geen actieve reserveringen voor deze plek.
+					Je hebt nog geen reserveringen voor deze plek.
 				</Text>
 			) : (
 				<View style={styles.reservationsList}>
-					{reservations.map((res) => (
+					{upcomingReservations.map((res) => (
 						<View
 							key={res.id}
 							style={[

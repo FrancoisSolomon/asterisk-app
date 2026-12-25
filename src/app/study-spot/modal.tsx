@@ -33,12 +33,17 @@ import { supabase } from "@/lib/supabase";
 import type { FreeTableWindow, ReservationRow } from "@/types/reservations";
 import type { OpeningHours, StudyTable } from "@/types/study-spot";
 
+const EFFECTIVE_TIMEZONE = RESERVATION_TIMEZONE
+const MIN_RESERVATION_MS = 15 * 60 * 1000;
+const MIN_DURATION_MINUTES = 15;
+
 type SlotKey = string;
 
 type BusySlotRow = {
 	table_id: string;
 	starts_at: string;
 	ends_at: string;
+	status?: "confirmed" | "checked_in" | "cancelled" | "late";
 };
 
 function toSlotKey(tableId: string, startsAt: string, endsAt: string): SlotKey {
@@ -61,6 +66,13 @@ function rangesOverlap(
 function timeToIsoInTz(dateIso: string, hhmm: string, tz: string): string {
 	const [y, m, d] = dateIso.split("-").map(Number);
 	const [hh, mm] = hhmm.split(":").map(Number);
+
+	if (tz === "UTC") {
+		return new Date(
+			Date.UTC(y ?? 2026, (m ?? 1) - 1, d ?? 1, hh ?? 0, mm ?? 0, 0),
+		).toISOString();
+	}
+
 	const utcGuess = new Date(
 		Date.UTC(y ?? 2026, (m ?? 1) - 1, d ?? 1, hh ?? 0, mm ?? 0, 0),
 	);
@@ -87,6 +99,28 @@ function timeToIsoInTz(dateIso: string, hhmm: string, tz: string): string {
 	);
 	const offsetMs = tzAsUtc - utcGuess.getTime();
 	return new Date(utcGuess.getTime() - offsetMs).toISOString();
+}
+
+function formatReservationError(message: string): string {
+	if (message.includes("study_spot_reservations_no_user_overlap")) {
+		return "Je hebt al een bevestigde of ingecheckte reservering die overlapt met dit tijdvenster.";
+	}
+	if (message.includes("study_spot_reservations_no_table_overlap")) {
+		return "Deze tafel is in dit tijdvenster al gereserveerd of ingecheckt.";
+	}
+	if (
+		message.includes("study_spot_reservations_min_15m_check") ||
+		message.includes("study_spot_reservations_min_30m_check")
+	) {
+		return "Een reservering moet minimaal 15 minuten duren.";
+	}
+	if (
+		message.includes("study_spot_reservations_15m_step_duration_check") ||
+		message.includes("study_spot_reservations_30m_step_duration_check")
+	) {
+		return "De gekozen duur moet een veelvoud van 15 minuten zijn.";
+	}
+	return message;
 }
 
 export default function StudySpotBookingModalScreen() {
@@ -192,7 +226,7 @@ export default function StudySpotBookingModalScreen() {
 	}, [floors, floorFilter]);
 
 	const selectedDateIso = useMemo(
-		() => getDateIsoInTimezone(dayOffset),
+		() => getDateIsoInTimezone(dayOffset, EFFECTIVE_TIMEZONE),
 		[dayOffset],
 	);
 
@@ -202,7 +236,7 @@ export default function StudySpotBookingModalScreen() {
 	);
 
 	const minBookable = useMemo(
-		() => getMinBookableDateAndMinutes(new Date(nowTick), RESERVATION_TIMEZONE),
+		() => getMinBookableDateAndMinutes(new Date(nowTick), EFFECTIVE_TIMEZONE),
 		[nowTick],
 	);
 
@@ -228,7 +262,8 @@ export default function StudySpotBookingModalScreen() {
 		return candidates.filter((t) => {
 			const mins = timeToMinutes(t);
 			if (isSameDayAsMin && mins <= minBookable.minutes) return false;
-			if (fromMins !== null && mins <= fromMins) return false;
+			if (fromMins !== null && mins < fromMins + MIN_DURATION_MINUTES)
+				return false;
 			return true;
 		});
 	}, [
@@ -267,7 +302,10 @@ export default function StudySpotBookingModalScreen() {
 
 		const validEndsForFrom = timeOptions
 			.slice(1)
-			.filter((t) => timeToMinutes(t) > timeToMinutes(nextFrom));
+			.filter(
+				(t) =>
+					timeToMinutes(t) >= timeToMinutes(nextFrom) + MIN_DURATION_MINUTES,
+			);
 		if (validEndsForFrom.length === 0) {
 			setToTime(null);
 			return;
@@ -306,14 +344,14 @@ export default function StudySpotBookingModalScreen() {
 			supabase.rpc("get_study_spot_table_occupancy", {
 				p_study_spot_id: spotId,
 				p_date: selectedDateIso,
-				p_timezone: RESERVATION_TIMEZONE,
+				p_timezone: EFFECTIVE_TIMEZONE,
 			}),
 			supabase.rpc("get_study_spot_free_table_windows", {
 				p_study_spot_id: spotId,
 				p_date: selectedDateIso,
 				p_requested_start_time: fromTime,
 				p_requested_end_time: toTime,
-				p_timezone: RESERVATION_TIMEZONE,
+				p_timezone: EFFECTIVE_TIMEZONE,
 				p_floor: floorFilter,
 				p_require_power: requirePower,
 				p_require_quiet: requireQuiet,
@@ -327,7 +365,10 @@ export default function StudySpotBookingModalScreen() {
 			Alert.alert("Bezetting laden mislukt", occRes.error.message);
 			setBusyRows([]);
 		} else {
-			setBusyRows((occRes.data ?? []) as BusySlotRow[]);
+			const activeBusy = ((occRes.data ?? []) as BusySlotRow[]).filter(
+				(b) => b.status !== "cancelled" && b.status !== "late",
+			);
+			setBusyRows(activeBusy);
 		}
 
 		if (freeRes.error) {
@@ -343,7 +384,9 @@ export default function StudySpotBookingModalScreen() {
 				r.table_id &&
 				r.window_start &&
 				r.window_end &&
-				new Date(r.window_end).getTime() > currentNowMs,
+				new Date(r.window_end).getTime() > currentNowMs &&
+				new Date(r.window_end).getTime() - new Date(r.window_start).getTime() >=
+					MIN_RESERVATION_MS,
 		);
 		setTableWindows(valid);
 
@@ -371,14 +414,14 @@ export default function StudySpotBookingModalScreen() {
 	const reqStartMs = useMemo(() => {
 		if (!fromTime) return null;
 		return new Date(
-			timeToIsoInTz(selectedDateIso, fromTime, RESERVATION_TIMEZONE),
+			timeToIsoInTz(selectedDateIso, fromTime, EFFECTIVE_TIMEZONE),
 		).getTime();
 	}, [fromTime, selectedDateIso]);
 
 	const reqEndMs = useMemo(() => {
 		if (!toTime) return null;
 		return new Date(
-			timeToIsoInTz(selectedDateIso, toTime, RESERVATION_TIMEZONE),
+			timeToIsoInTz(selectedDateIso, toTime, EFFECTIVE_TIMEZONE),
 		).getTime();
 	}, [toTime, selectedDateIso]);
 
@@ -427,7 +470,11 @@ export default function StudySpotBookingModalScreen() {
 			.map((t) => {
 				const free = freeMap.get(t.id);
 				const tableBusy = busyRows.filter(
-					(b) => b.table_id === t.id && new Date(b.ends_at).getTime() > nowTick,
+					(b) =>
+						b.table_id === t.id &&
+						b.status !== "cancelled" &&
+						b.status !== "late" &&
+						new Date(b.ends_at).getTime() > nowTick,
 				);
 				const overlapsRequestedRange =
 					reqStartMs !== null && reqEndMs !== null
@@ -479,7 +526,9 @@ export default function StudySpotBookingModalScreen() {
 		const list: { startsAt: string; endsAt: string; reserved: boolean }[] = [];
 
 		for (const w of selectedTable.windows) {
-			if (new Date(w.endsAt).getTime() <= nowTick) continue;
+			const startMs = new Date(w.startsAt).getTime();
+			const endMs = new Date(w.endsAt).getTime();
+			if (endMs <= nowTick || endMs - startMs < MIN_RESERVATION_MS) continue;
 			const k = `free-${w.startsAt}-${w.endsAt}`;
 			if (!seen.has(k)) {
 				seen.add(k);
@@ -552,13 +601,13 @@ export default function StudySpotBookingModalScreen() {
 						p_study_table_id: slot.tableId,
 						p_starts_at: slot.startsAt,
 						p_ends_at: slot.endsAt,
-						p_timezone: RESERVATION_TIMEZONE,
+						p_timezone: EFFECTIVE_TIMEZONE,
 					},
 				);
 
 				if (error) {
 					failures.push(
-						`Tafel ${slot.tableNumber} (${formatTimeShort(slot.startsAt)}–${formatTimeShort(slot.endsAt)}): ${error.message}`,
+						`Tafel ${slot.tableNumber} (${formatTimeShort(slot.startsAt, EFFECTIVE_TIMEZONE)}–${formatTimeShort(slot.endsAt, EFFECTIVE_TIMEZONE)}): ${formatReservationError(error.message)}`,
 					);
 				} else {
 					const created = data as ReservationRow | null;
@@ -580,7 +629,7 @@ export default function StudySpotBookingModalScreen() {
 				const summary = succeeded
 					.map(
 						(s) =>
-							`Tafel ${s.tableNumber} (${formatTimeShort(s.startsAt)}–${formatTimeShort(s.endsAt)})`,
+							`Tafel ${s.tableNumber} (${formatTimeShort(s.startsAt, EFFECTIVE_TIMEZONE)}–${formatTimeShort(s.endsAt, EFFECTIVE_TIMEZONE)})`,
 					)
 					.join(", ");
 				Alert.alert("Gereserveerd", `Vastgelegd: ${summary}.`);
@@ -625,7 +674,7 @@ export default function StudySpotBookingModalScreen() {
 						contentContainerStyle={styles.calendarStrip}
 					>
 						{[0, 1, 2, 3, 4, 5, 6].map((offset) => {
-							const iso = getDateIsoInTimezone(offset);
+							const iso = getDateIsoInTimezone(offset, EFFECTIVE_TIMEZONE);
 							const active = offset === dayOffset;
 							const { top, bottom } = formatCalendarChip(iso, offset);
 							return (
@@ -684,7 +733,7 @@ export default function StudySpotBookingModalScreen() {
 						showsVerticalScrollIndicator={false}
 					>
 						<Text style={[styles.hoursMeta, { color: theme.textSecondary }]}>
-							Openingstijden: {dayHours.open} – {dayHours.close}
+							Openingstijden: {dayHours.open} – {dayHours.close} (UTC)
 						</Text>
 
 						<Text style={[styles.pickerLabel, { color: theme.text }]}>
@@ -705,13 +754,16 @@ export default function StudySpotBookingModalScreen() {
 											setSelectedKeys([]);
 											if (
 												!toTime ||
-												timeToMinutes(toTime) <= timeToMinutes(t)
+												timeToMinutes(toTime) <
+													timeToMinutes(t) + MIN_DURATION_MINUTES
 											) {
 												const nextEnd =
 													timeOptions
 														.slice(1)
 														.find(
-															(end) => timeToMinutes(end) > timeToMinutes(t),
+															(end) =>
+																timeToMinutes(end) >=
+																timeToMinutes(t) + MIN_DURATION_MINUTES,
 														) ?? dayHours.close;
 												setToTime(nextEnd);
 											}
@@ -881,8 +933,8 @@ export default function StudySpotBookingModalScreen() {
 																{ color: theme.mutedForeground },
 															]}
 														>
-															{formatTimeShort(w.startsAt)} –{" "}
-															{formatTimeShort(w.endsAt)}
+															{formatTimeShort(w.startsAt, EFFECTIVE_TIMEZONE)}{" "}
+															– {formatTimeShort(w.endsAt, EFFECTIVE_TIMEZONE)}
 														</Text>
 													</View>
 													<Text
@@ -934,8 +986,8 @@ export default function StudySpotBookingModalScreen() {
 															{ color: isSelected ? "#fff" : theme.text },
 														]}
 													>
-														{formatTimeShort(w.startsAt)} –{" "}
-														{formatTimeShort(w.endsAt)}
+														{formatTimeShort(w.startsAt, EFFECTIVE_TIMEZONE)} –{" "}
+														{formatTimeShort(w.endsAt, EFFECTIVE_TIMEZONE)}
 													</Text>
 												</View>
 											</Pressable>
@@ -1079,7 +1131,7 @@ export default function StudySpotBookingModalScreen() {
 							? `Gekozen (${selectedSlots.length}): ${selectedSlots
 									.map(
 										(s) =>
-											`T${s.tableNumber} ${formatTimeShort(s.startsAt)}–${formatTimeShort(s.endsAt)}`,
+											`T${s.tableNumber} ${formatTimeShort(s.startsAt, EFFECTIVE_TIMEZONE)}–${formatTimeShort(s.endsAt, EFFECTIVE_TIMEZONE)}`,
 									)
 									.join(", ")}`
 							: selectedTable
