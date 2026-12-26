@@ -2,13 +2,13 @@
   "expo": {
     "name": "asterisk-app",
     "slug": "asterisk-app",
-    "version": "2.0.2",
+    "version": "2.0.3",
     "orientation": "portrait",
     "icon": "./assets/logo/icon-square.png",
     "scheme": "asteriskapp",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "buildNumber": "3",
+      "buildNumber": "4",
       "icon": "./assets/expo.icon",
       "bundleIdentifier": "com.aundevelopment.asteriskapp",
       "infoPlist": {
@@ -19,7 +19,7 @@
       }
     },
     "android": {
-      "versionCode": 3,
+      "versionCode": 4,
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
