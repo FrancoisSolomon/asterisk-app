@@ -14,7 +14,7 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { Stack, useRouter } from "expo-router";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useTheme } from "@/components/settings-ui";
 import { MaxContentWidth, Radius, Spacing } from "@/constants/theme";
@@ -595,7 +595,7 @@ export default function StudySpotsSearchScreen() {
 	);
 
 	return (
-		<View style={[styles.screen, { backgroundColor: theme.background }]}>
+		<SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]}>
 			<Stack.Screen
 				options={{
 					title: "Studieplekken",
@@ -700,7 +700,7 @@ export default function StudySpotsSearchScreen() {
 					}
 				/>
 			)}
-		</View>
+		</SafeAreaView>
 	);
 }
 

@@ -1,0 +1,45 @@
+import { NativeTabs } from "expo-router/native-tabs";
+import { useColorScheme } from "react-native";
+
+import { Colors } from "@/constants/theme";
+
+export default function TabsLayoutIOS() {
+	const scheme = useColorScheme();
+	const colors = Colors[scheme === "dark" ? "dark" : "light"];
+
+	return (
+		<NativeTabs
+			backgroundColor={colors.background}
+			indicatorColor={colors.backgroundElement}
+			labelStyle={{ selected: { color: colors.text } }}
+		>
+			<NativeTabs.Trigger name="index">
+				<NativeTabs.Trigger.Label hidden />
+				<NativeTabs.Trigger.Icon
+					sf={{ default: "map", selected: "map.fill" }}
+				/>
+			</NativeTabs.Trigger>
+
+			<NativeTabs.Trigger name="favorites">
+				<NativeTabs.Trigger.Label hidden />
+				<NativeTabs.Trigger.Icon
+					sf={{ default: "heart", selected: "heart.fill" }}
+				/>
+			</NativeTabs.Trigger>
+
+			<NativeTabs.Trigger name="search" role="search">
+				<NativeTabs.Trigger.Label hidden />
+				<NativeTabs.Trigger.Icon
+					sf={{ default: "magnifyingglass", selected: "magnifyingglass" }}
+				/>
+			</NativeTabs.Trigger>
+
+			<NativeTabs.Trigger name="profile">
+				<NativeTabs.Trigger.Label hidden />
+				<NativeTabs.Trigger.Icon
+					sf={{ default: "gear.circle", selected: "gear.circle.fill" }}
+				/>
+			</NativeTabs.Trigger>
+		</NativeTabs>
+	);
+}

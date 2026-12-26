@@ -4,6 +4,7 @@ import {
 	Dimensions,
 	FlatList,
 	type ListRenderItemInfo,
+	Platform,
 	Pressable,
 	ScrollView,
 	StyleSheet,
@@ -32,10 +33,27 @@ const DAY_KEYS_BY_JS_DAY: DayKey[] = [
 	"sat",
 ];
 
-function distanceKm(
-	a: { latitude: number; longitude: number },
-	b: { latitude: number; longitude: number },
-): number {
+type LatLng = { latitude: number; longitude: number };
+
+type NullableLatLng = {
+	latitude: number | null | undefined;
+	longitude: number | null | undefined;
+};
+
+function toValidCoord(coord: NullableLatLng | null | undefined): LatLng | null {
+	if (
+		coord == null ||
+		typeof coord.latitude !== "number" ||
+		typeof coord.longitude !== "number" ||
+		Number.isNaN(coord.latitude) ||
+		Number.isNaN(coord.longitude)
+	) {
+		return null;
+	}
+	return { latitude: coord.latitude, longitude: coord.longitude };
+}
+
+function distanceKm(a: LatLng, b: LatLng): number {
 	const toRad = (deg: number) => (deg * Math.PI) / 180;
 	const earthRadiusKm = 6371;
 	const dLat = toRad(b.latitude - a.latitude);
@@ -72,7 +90,7 @@ type LoopSpotItem = {
 type SpotsCarouselModalProps = {
 	spots: StudySpot[];
 	activeSpotId: string | null;
-	userLocation?: { latitude: number; longitude: number } | null;
+	userLocation?: NullableLatLng | null;
 	onClose: () => void;
 	onSelectSpot: (spot: StudySpot) => void;
 	onOpenDetails: (spot: StudySpot) => void;
@@ -92,10 +110,10 @@ const SpotCard = memo(function SpotCard({
 	onOpenDetails,
 }: SpotCardProps) {
 	const badges: { label: string; active: boolean }[] = [
-		{ label: "Stroom", active: Boolean(spot.has_power) },
 		{ label: "Wi-Fi", active: Boolean(spot.has_wifi) },
+		{ label: "Water", active: Boolean(spot.has_water) },
 		{ label: "Koffie", active: Boolean(spot.has_coffee) },
-		{ label: "Stiltezone", active: Boolean(spot.is_quiet_zone) },
+		{ label: "Ontspanningsruimte", active: Boolean(spot.has_relax_room) },
 	];
 
 	const todayHours = formatTodayOpeningHours(spot.opening_hours);
@@ -236,23 +254,18 @@ export const SpotsCarouselModal = memo(function SpotsCarouselModal({
 			spots.find((s) => s.id === anchorSpotIdRef.current) ??
 			spots.find((s) => s.id === activeSpotId);
 
-		const anchorCoord = anchorSpot
-			? { latitude: anchorSpot.latitude, longitude: anchorSpot.longitude }
-			: (userLocation ?? null);
+		const anchorCoord = toValidCoord(anchorSpot) ?? toValidCoord(userLocation);
 
 		if (!anchorCoord) return spots;
 
-		return [...spots].sort(
-			(a, b) =>
-				distanceKm(anchorCoord, {
-					latitude: a.latitude,
-					longitude: a.longitude,
-				}) -
-				distanceKm(anchorCoord, {
-					latitude: b.latitude,
-					longitude: b.longitude,
-				}),
-		);
+		return [...spots].sort((a, b) => {
+			const coordA = toValidCoord(a);
+			const coordB = toValidCoord(b);
+			if (!coordA && !coordB) return 0;
+			if (!coordA) return 1;
+			if (!coordB) return -1;
+			return distanceKm(anchorCoord, coordA) - distanceKm(anchorCoord, coordB);
+		});
 	}, [spots, activeSpotId, userLocation]);
 
 	const loopData = useMemo<LoopSpotItem[]>(() => {
@@ -377,10 +390,16 @@ export const SpotsCarouselModal = memo(function SpotsCarouselModal({
 
 	if (!visible) return null;
 
+	const bottomPadding = Platform.select({
+		ios: 110,
+		android: 32,
+		default: 16,
+	});
+
 	return (
 		<View style={styles.overlayRoot} pointerEvents="box-none">
 			<View
-				style={[styles.sheetContainer, { paddingBottom: 110 }]}
+				style={[styles.sheetContainer, { paddingBottom: bottomPadding }]}
 				pointerEvents="box-none"
 			>
 				<FlatList
